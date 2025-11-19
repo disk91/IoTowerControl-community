@@ -347,9 +347,13 @@ public class PrivCaptchaService {
 
         // Build resource path and ensure it stays within expected folder
         final String resourcePath = "img/captcha/" + imgName + ".png";
+        ClassPathResource res = new ClassPathResource(resourcePath);
+        if (!res.exists()) {
+            throw new ITNotFoundException("common-captcha-tile-missing");
+        }
 
         BufferedImage source;
-        try (InputStream is = this.getClass().getResourceAsStream(resourcePath)) {
+        try (InputStream is = res.getInputStream()) {
             if (is == null) {
                 log.warn("[common] Captcha PNG '{}' not found", resourcePath);
                 throw new ITNotFoundException("common-captcha-image-not-found");
