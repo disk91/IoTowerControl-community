@@ -18,14 +18,29 @@
 package com.disk91.users.services;
 
 import com.disk91.common.services.PrivCaptchaService;
+import com.disk91.users.config.UsersConfig;
+import jakarta.annotation.PostConstruct;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 @Service
 public class PrivUserWrapperService {
 
+    private final Logger log = LoggerFactory.getLogger(this.getClass());
+
     @Autowired
     protected PrivCaptchaService privCaptchaService;
+
+    @Autowired
+    protected UsersConfig usersConfig;
+
+    @PostConstruct
+    private void initPrivUserWrapperService() {
+        // Make sure the service is initialized
+        log.info("[users] [nce] initPrivUserWrapperService");
+    }
 
     /**
      * Function to verify captcha during user registration, return true if captcha is valid
@@ -35,7 +50,10 @@ public class PrivUserWrapperService {
      * @return
      */
     public boolean userRegistrationVerifyCaptcha(String secret) {
-        return  privCaptchaService.isValid(secret);
+        if ( usersConfig.isUsersNceEnableCaptcha() ) {
+            return privCaptchaService.isValid(secret);
+        }
+        return true;
     }
 
 }

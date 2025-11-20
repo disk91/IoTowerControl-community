@@ -296,8 +296,8 @@ public class PrivCaptchaService {
     private static int clamp(int v) { return (v < 0) ? 0 : (Math.min(v, 255)); }
 
 
-    private static final double DEF_DENSITY = 0.1; // noise density for served captcha images
-    private static final double DEF_SIGMA = 20.0; // noise sigma for served captcha images
+    private static final double DEF_DENSITY = 0.3; // noise density for served captcha images
+    private static final double DEF_SIGMA = 30.0; // noise sigma for served captcha images
 
     /**
      * Service - Load a PNG captcha from classpath
