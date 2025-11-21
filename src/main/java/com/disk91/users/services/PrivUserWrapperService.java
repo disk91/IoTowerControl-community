@@ -56,4 +56,12 @@ public class PrivUserWrapperService {
         return true;
     }
 
+    /**
+     * Function to force captcha validation (for example for tests)
+     * @param secret
+     */
+    public void userRegistrationForceCaptcha(String secret) {
+        privCaptchaService.forceValidation(secret);
+    }
+
 }

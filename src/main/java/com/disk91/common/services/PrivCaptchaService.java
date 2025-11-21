@@ -129,6 +129,11 @@ public class PrivCaptchaService {
             return ( ( Now.NowUtcMs() - this.creationDate ) > Now.ONE_MINUTE * 10 );
         }
 
+        // this is more for the test to simplify validation
+        public void forceValidation() {
+            this.validated = true;
+        }
+
     }
 
     // Store the currently used captcha in memory
@@ -480,6 +485,28 @@ public class PrivCaptchaService {
             return false;
         }
         return imc.validated;
+    }
+
+    /**
+     * Force the captcha identified by ref to be validated ( for test purposes )
+     * @param ref
+     */
+    public void forceValidation(String ref) {
+        // Get the captcha corresponding to ref
+        InMemoryCaptcha imc = null;
+        synchronized ( this.captchaStore ) {
+            imc = this.captchaStore.get(ref);
+        }
+        if ( imc != null ) {
+            imc.forceValidation();
+        } else {
+            // we need to create the captcha to force validation
+            InMemoryCaptcha newImc = new InMemoryCaptcha(ref);
+            newImc.forceValidation();
+            synchronized ( this.captchaStore ) {
+                this.captchaStore.put(ref, newImc);
+            }
+        }
     }
 
 }
