@@ -10,15 +10,14 @@ import com.disk91.common.tools.exceptions.ITRightException;
 import com.disk91.common.tools.exceptions.ITTooManyException;
 import com.disk91.users.api.interfaces.UserAccountCreationBody;
 import com.disk91.users.api.interfaces.UserAccountRegistrationBody;
+import com.disk91.users.api.interfaces.UserLoginBody;
+import com.disk91.users.api.interfaces.UserLoginResponse;
 import com.disk91.users.config.UsersConfig;
 import com.disk91.users.mdb.entities.User;
 import com.disk91.users.mdb.entities.UserRegistration;
 import com.disk91.users.mdb.repositories.UserRegistrationRepository;
 import com.disk91.users.mdb.repositories.UserRepository;
-import com.disk91.users.services.CrossUserWrapperService;
-import com.disk91.users.services.UserCache;
-import com.disk91.users.services.UserCreationService;
-import com.disk91.users.services.UserRegistrationService;
+import com.disk91.users.services.*;
 import jakarta.servlet.*;
 import jakarta.servlet.http.*;
 import org.slf4j.Logger;
@@ -50,6 +49,9 @@ public class UsersTestsService {
     protected UserCache userCache;
 
     @Autowired
+    protected UserService userService;
+
+    @Autowired
     protected UserRegistrationService userRegistrationService;
 
     @Autowired
@@ -64,10 +66,10 @@ public class UsersTestsService {
     @Autowired
     protected UsersConfig usersConfig;
 
-    public String testNormalUserEmail = "john.doe@test.foo.bar";
-    public String testNormalUserPassword = "";
-    public String testNormalUserLogin = "";
-    public User testNormalUser = null;
+    public static String testNormalUserEmail = "john.doe@test.foo.bar";
+    public static String testNormalUserPassword = "";
+    public static String testNormalUserLogin = "";
+    public static User testNormalUser = null;
 
     /**
      * This function is creating tests for the Users module
@@ -514,13 +516,52 @@ public class UsersTestsService {
 
         try {
             testNormalUser = userCache.getUser(testNormalUserLogin);
+            // Add right for other tests to that user
+            // ROLE_BACKEND_CAPTURE for capture tests
+            commonTestsService.info("[users] Adding ROLE_BACKEND_CAPTURE to {}",testNormalUserEmail);
+            testNormalUser.getRoles().add("ROLE_BACKEND_CAPTURE");
+            userCache.saveUser(testNormalUser);
         } catch (ITNotFoundException x) {
             commonTestsService.error("[users] {} not found after creation",testNormalUserEmail);
             throw new ITParseException("[users] failed in new user creation");
         }
-
         commonTestsService.success("[users] User {} created successfully with ID {}",testNormalUserEmail,testNormalUserLogin);
-        
+
+        // Test login and print the JWT for HTTP tests
+        commonTestsService.info("[users] Attempt to login {}",testNormalUserEmail);
+        UserLoginBody loginBody = new UserLoginBody();
+        loginBody.setEmail(testNormalUserEmail);
+
+        // Do a test with a wrong password
+        loginBody.setPassword("wrongPassword");
+        try {
+            userService.userLogin(
+                    loginBody,
+                    req
+            );
+            commonTestsService.error("[users] {} login passed with wrong password",testNormalUserEmail);
+            throw new ITParseException("[users] failed in new user signin");
+        } catch (ITRightException x) {
+            // normal behavior
+            commonTestsService.success("[users] {} login failed as expected for wrong password",testNormalUserEmail);
+        } catch (Exception e) {
+            commonTestsService.error("[users] {} login failed for an unexpected reason",testNormalUserEmail);
+            throw new ITParseException("[users] failed in new user signin");
+        }
+
+        loginBody.setPassword(testNormalUserPassword);
+        try {
+            UserLoginResponse resp = userService.userLogin(
+                    loginBody,
+                    req
+            );
+            commonTestsService.info("[users] {} login JWT: {}",testNormalUserEmail, resp.getJwtToken());
+        } catch (Exception e) {
+            commonTestsService.error("[users] {} login failed after creation",testNormalUserEmail);
+            throw new ITParseException("[users] failed in new user signin");
+        }
+
+        commonTestsService.success("[users] User {} logged successfully ",testNormalUserEmail);
     }
 
 }
