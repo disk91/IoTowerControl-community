@@ -21,7 +21,9 @@ package com.disk91.common.mdb.repositories;
 
 import com.disk91.common.mdb.entities.WiFiMacLocation;
 import org.springframework.data.mongodb.repository.MongoRepository;
+import org.springframework.stereotype.Repository;
 
+@Repository
 public interface WiFiMacLocationRepository extends MongoRepository<WiFiMacLocation, String> {
 
     WiFiMacLocation findByMacAddress(String macAddress);
