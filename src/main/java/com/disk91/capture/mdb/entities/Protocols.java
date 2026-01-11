@@ -90,6 +90,7 @@ public class Protocols implements CloneableObject<Protocols> {
     public Protocols clone() {
         Protocols p = new Protocols();
         p.setId(this.id);
+        p.setVersion(this.version);
         p.setProtocolFamily(this.protocolFamily);
         p.setProtocolType(this.protocolType);
         p.setProtocolVersion(this.protocolVersion);
@@ -109,7 +110,6 @@ public class Protocols implements CloneableObject<Protocols> {
     }
 
     // --------------------------------
-
 
     public String getId() {
         return id;
