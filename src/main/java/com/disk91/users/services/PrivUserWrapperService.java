@@ -2,7 +2,7 @@
  * Copyright (c) - Paul Pinault (aka disk91) - 2025.
  *
  *    This software component is proprietary and may not be used without prior agreement
- *    and obtaining a license provided by its author. This software may not be
+ *    and obtaining a license provided by its author. This software must not be
  *    redistributed in source code form that could be converted to a free/open-source license.
  *
  *    The above copyright notice and this permission notice shall be included in all copies or
