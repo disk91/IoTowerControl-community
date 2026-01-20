@@ -33,6 +33,8 @@ import java.util.UUID;
         indexes = {
                 @Index(name = "idx_tic_creationMs_key", columnList = "creation_ms", unique = false),
                 @Index(name = "idx_tic_status_key", columnList = "status", unique = false),
+                @Index(name = "idx_tic_ticketid_key", columnList = "ticket_id", unique = false),
+                @Index(name = "idx_tic_direct_access_token", columnList = "direct_access_token", unique = true),
         }
 )
 public class PrivTicket {
@@ -42,6 +44,11 @@ public class PrivTicket {
     @GeneratedValue(strategy = GenerationType.UUID)
     @Column(name = "id", nullable = false, unique = true)
     protected UUID id;
+
+    // Human usable reference ticket ID
+    @Column(name = "ticket_id", nullable = false, unique = true)
+    @GeneratedValue(strategy = GenerationType.SEQUENCE)
+    protected int ticketId;
 
     // Login of the user creating the ticket
     @Column(name = "user_login", nullable = true)
@@ -83,6 +90,15 @@ public class PrivTicket {
     // Login of the support manager assigned to the ticket
     @Column(name = "assigned_to", nullable = true)
     protected String assignedTo;
+
+    // Token allowing direct access to the ticket for the user (reply without login)
+    @Column(name = "direct_access_token", nullable = true)
+    protected String directAccessToken;
+
+    // Expiry timestamp for the direct access token
+    @Column(name = "direct_access_token_expiry_ms", nullable = false)
+    protected long directAccessTokenExpiryMs;
+
 
     // ================================================================================================================
 
@@ -177,5 +193,29 @@ public class PrivTicket {
 
     public void setAssignedTo(String assignedTo) {
         this.assignedTo = assignedTo;
+    }
+
+    public int getTicketId() {
+        return ticketId;
+    }
+
+    public void setTicketId(int ticketId) {
+        this.ticketId = ticketId;
+    }
+
+    public String getDirectAccessToken() {
+        return directAccessToken;
+    }
+
+    public void setDirectAccessToken(String directAccessToken) {
+        this.directAccessToken = directAccessToken;
+    }
+
+    public long getDirectAccessTokenExpiryMs() {
+        return directAccessTokenExpiryMs;
+    }
+
+    public void setDirectAccessTokenExpiryMs(long directAccessTokenExpiryMs) {
+        this.directAccessTokenExpiryMs = directAccessTokenExpiryMs;
     }
 }

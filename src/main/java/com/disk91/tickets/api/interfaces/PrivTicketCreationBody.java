@@ -1,0 +1,87 @@
+package com.disk91.tickets.api.interfaces;
+
+import com.disk91.common.tools.CustomField;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.tags.Tag;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * PrivTicketCreationBody - Request body used to create a new ticket
+ *
+ * Fields:
+ * - topic: optional short title for the ticket (Markdown allowed)
+ * - content: required ticket content in Markdown
+ * - context: optional list of contextual custom fields (json style)
+ */
+@Tag(name = "Ticket creation body", description = "Request body to create a new ticket")
+public class PrivTicketCreationBody {
+
+    @Schema(
+            description = "Ticket short title (Markdown allowed)",
+            example = "Cannot connect to my sensor",
+            requiredMode = Schema.RequiredMode.NOT_REQUIRED
+    )
+    protected String topic;
+
+    @Schema(
+            description = "Ticket content in Markdown",
+            example = "I have a problem connecting to...\nPlease see logs attached.",
+            requiredMode = Schema.RequiredMode.REQUIRED
+    )
+    protected String content;
+
+    @Schema(
+            description = "Contextual custom fields used to add metadata to the ticket",
+            requiredMode = Schema.RequiredMode.NOT_REQUIRED
+    )
+    protected List<CustomField> context = new ArrayList<>();
+
+    @Schema(
+            description = "Anonymous user email (if not logged in) empty if logged in",
+            example = "john.doe@foo.bar",
+            requiredMode = Schema.RequiredMode.NOT_REQUIRED
+    )
+    protected String email;
+
+    // ==========================
+    // Constructors
+
+
+    // ==========================
+    // Getters & Setters
+
+
+    public String getTopic() {
+        return topic;
+    }
+
+    public void setTopic(String topic) {
+        this.topic = topic;
+    }
+
+    public String getContent() {
+        return content;
+    }
+
+    public void setContent(String content) {
+        this.content = content;
+    }
+
+    public List<CustomField> getContext() {
+        return context;
+    }
+
+    public void setContext(List<CustomField> context) {
+        this.context = context;
+    }
+
+    public String getEmail() {
+        return email;
+    }
+
+    public void setEmail(String email) {
+        this.email = email;
+    }
+}
