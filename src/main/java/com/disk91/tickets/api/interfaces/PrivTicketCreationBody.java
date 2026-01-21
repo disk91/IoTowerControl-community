@@ -52,6 +52,14 @@ public class PrivTicketCreationBody {
     )
     protected String techContext;
 
+    @Schema(
+            description = "Confirmation code to validate ticket creation for public users",
+            example = "backendReturned code",
+            requiredMode = Schema.RequiredMode.NOT_REQUIRED
+    )
+    protected String confirmationCode;
+
+
     // ==========================
     // Constructors
 
@@ -98,5 +106,13 @@ public class PrivTicketCreationBody {
 
     public void setTechContext(String techContext) {
         this.techContext = techContext;
+    }
+
+    public String getConfirmationCode() {
+        return confirmationCode;
+    }
+
+    public void setConfirmationCode(String confirmationCode) {
+        this.confirmationCode = confirmationCode;
     }
 }
