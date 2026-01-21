@@ -24,6 +24,6 @@ import org.springframework.stereotype.Repository;
 import java.util.UUID;
 
 @Repository
-public interface PrivTicketRepository extends CrudRepository<PrivTicket, UUID> {
+public interface PrivTicketRepository extends CrudRepository<PrivTicket, Long> {
 
 }

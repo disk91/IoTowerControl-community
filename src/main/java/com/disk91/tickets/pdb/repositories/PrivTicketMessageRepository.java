@@ -18,12 +18,19 @@
 package com.disk91.tickets.pdb.repositories;
 
 import com.disk91.tickets.pdb.entities.PrivTicketMessage;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.repository.CrudRepository;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.UUID;
 
 @Repository
 public interface PrivTicketMessageRepository extends CrudRepository<PrivTicketMessage, UUID> {
-    
+
+    // Delete all ticket messages referencing the provided ticket UUID
+    @Modifying
+    @Transactional
+    void deleteByTicketId(long ticketId);
+
 }

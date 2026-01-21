@@ -172,7 +172,7 @@ public class PrivTicketsService {
      * @throws ITRightException - when the requester has not the right to create a ticket
      * @throws ITNotFoundException - when a referenced entity is not found (rare for creation)
      */
-    public void createTicket(
+    public PrivTicket createTicket(
             String requester,
             PrivTicketCreationBody body,
             HttpServletRequest req
@@ -221,6 +221,7 @@ public class PrivTicketsService {
         PrivTicket _tick = new PrivTicket();
         _tick.setTopic(topic);
         _tick.setContent(content);
+        _tick.setTechContext(body.getTechContext());
         _tick.setCreationMs(Now.NowUtcMs());
         _tick.setClosedMs(0);
         _tick.setStatus(PrivTicketStatus.OPEN);
@@ -248,9 +249,9 @@ public class PrivTicketsService {
                 throw new ITRightException("tickets-creation-anonymous-not-allowed");
             }
 
-            if (    body.getEmail() != null && body.getEmail().isEmpty()
+            if (    body.getEmail() != null && !body.getEmail().isEmpty()
                  && Tools.isValidEmailSyntax(body.getEmail())
-                 && !Tools.isAcceptedEmailSyntax(body.getEmail(),ticketsConfig.getTicketsPublicCreationEmailFilters())
+                 && Tools.isAcceptedEmailSyntax(body.getEmail(),ticketsConfig.getTicketsPublicCreationEmailFilters())
             ) {
                 if ( ticketsConfig.isTicketsAllowAnonymousView() ) {
                     _tick.setDirectAccessTokenExpiryMs(Now.NowUtcMs()+ticketsConfig.getTicketsAnonymousViewKeyExpiration()*1000);
@@ -294,14 +295,28 @@ public class PrivTicketsService {
         if ( !ticketsConfig.getTicketsManagerEmail().isEmpty() ) {
             Locale locale = Locale.forLanguageTag(commonConfig.getCommonLangDefault());
             Object[] argsSub = { commonConfig.getCommonServiceName() };
-            String _subject = privTicketsMessages.messageSource().getMessage("tickets.messages.creation.subject", argsSub, locale);
-            Object[] argsBody = { ""+saved.getTicketId(), topicText };
-            String _body = privTicketsMessages.messageSource().getMessage("tickets.messages.creation.body", argsBody, locale);
+            String _subject = privTicketsMessages.messageTicketSource().getMessage("tickets.messages.creation.subject", argsSub, locale);
+            Object[] argsBody = { ""+saved.getId(), topicText };
+            String _body = privTicketsMessages.messageTicketSource().getMessage("tickets.messages.creation.body", argsBody, locale);
             emailTools.send(ticketsConfig.getTicketsManagerEmail(), _body, _subject, commonConfig.getCommonMailSender());
         }
 
+        return saved;
 
     }
+
+    // =====================================================================================================
+    // Hard delete ticket & cascade messages
+    // =====================================================================================================
+
+    public void hardDeleteTicketCascadeMessages(long ticketId) throws ITNotFoundException {
+        PrivTicket t = privTicketRepository.findById(ticketId).orElseThrow(()->new ITNotFoundException("tickets-ticket-not-found"));
+        // Delete messages first
+        privTicketMessageRepository.deleteByTicketId(t.getId());
+        // Delete ticket
+        privTicketRepository.delete(t);
+    }
+
 
 
 }

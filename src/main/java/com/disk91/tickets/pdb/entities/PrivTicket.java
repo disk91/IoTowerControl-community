@@ -25,7 +25,6 @@ import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
 import java.util.List;
-import java.util.UUID;
 
 @Entity
 @Table(
@@ -33,22 +32,21 @@ import java.util.UUID;
         indexes = {
                 @Index(name = "idx_tic_creationMs_key", columnList = "creation_ms", unique = false),
                 @Index(name = "idx_tic_status_key", columnList = "status", unique = false),
-                @Index(name = "idx_tic_ticketid_key", columnList = "ticket_id", unique = false),
                 @Index(name = "idx_tic_direct_access_token", columnList = "direct_access_token", unique = true),
         }
 )
 public class PrivTicket {
 
-    // Unique ticket identifier
+    // Unique ticket identifier human readable
     @Id
-    @GeneratedValue(strategy = GenerationType.UUID)
+    @GeneratedValue(strategy = GenerationType.SEQUENCE, generator = "ticket_seq")
+    @SequenceGenerator(
+            name = "ticket_seq",
+            sequenceName = "ticket_seq",
+            allocationSize = 1
+    )
     @Column(name = "id", nullable = false, unique = true)
-    protected UUID id;
-
-    // Human usable reference ticket ID
-    @Column(name = "ticket_id", nullable = false, unique = true)
-    @GeneratedValue(strategy = GenerationType.SEQUENCE)
-    protected int ticketId;
+    protected Long id;
 
     // Login of the user creating the ticket
     @Column(name = "user_login", nullable = true)
@@ -99,6 +97,9 @@ public class PrivTicket {
     @Column(name = "direct_access_token_expiry_ms", nullable = false)
     protected long directAccessTokenExpiryMs;
 
+    // Expiry timestamp for the direct access token
+    @Column(name = "tech_context", columnDefinition = "text", nullable = true)
+    protected String techContext;
 
     // ================================================================================================================
 
@@ -107,11 +108,11 @@ public class PrivTicket {
     // Getters & Setters
 
 
-    public UUID getId() {
+    public long getId() {
         return id;
     }
 
-    public void setId(UUID id) {
+    public void setId(long id) {
         this.id = id;
     }
 
@@ -195,14 +196,6 @@ public class PrivTicket {
         this.assignedTo = assignedTo;
     }
 
-    public int getTicketId() {
-        return ticketId;
-    }
-
-    public void setTicketId(int ticketId) {
-        this.ticketId = ticketId;
-    }
-
     public String getDirectAccessToken() {
         return directAccessToken;
     }
@@ -217,5 +210,13 @@ public class PrivTicket {
 
     public void setDirectAccessTokenExpiryMs(long directAccessTokenExpiryMs) {
         this.directAccessTokenExpiryMs = directAccessTokenExpiryMs;
+    }
+
+    public String getTechContext() {
+        return techContext;
+    }
+
+    public void setTechContext(String techContext) {
+        this.techContext = techContext;
     }
 }

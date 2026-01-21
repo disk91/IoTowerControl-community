@@ -31,6 +31,7 @@ import java.util.UUID;
         indexes = {
                 @Index(name = "idx_tic_creationMs_key", columnList = "creation_ms", unique = false),
                 @Index(name = "idx_tic_status_key", columnList = "status", unique = false),
+                @Index(name = "idx_tic_ticket_id", columnList = "ticket_id", unique = false),
         }
 )
 public class PrivTicketMessage {
@@ -41,9 +42,9 @@ public class PrivTicketMessage {
     @Column(name = "id", nullable = false, unique = true)
     protected UUID id;
 
-    // ticket UUID
+    // ticket Long
     @Column(name = "ticket_id", nullable = false)
-    protected UUID ticketId;
+    protected Long ticketId;
 
     // Login of the user responding the ticket
     @Column(name = "responder_login", nullable = false)
@@ -77,11 +78,11 @@ public class PrivTicketMessage {
         this.id = id;
     }
 
-    public UUID getTicketId() {
+    public long getTicketId() {
         return ticketId;
     }
 
-    public void setTicketId(UUID ticketId) {
+    public void setTicketId(long ticketId) {
         this.ticketId = ticketId;
     }
 

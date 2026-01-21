@@ -21,7 +21,7 @@ public class PrivTicketCreationBody {
     @Schema(
             description = "Ticket short title (Markdown allowed)",
             example = "Cannot connect to my sensor",
-            requiredMode = Schema.RequiredMode.NOT_REQUIRED
+            requiredMode = Schema.RequiredMode.REQUIRED
     )
     protected String topic;
 
@@ -44,6 +44,13 @@ public class PrivTicketCreationBody {
             requiredMode = Schema.RequiredMode.NOT_REQUIRED
     )
     protected String email;
+
+    @Schema(
+            description = "Optional technical context information. Not set by used but collected by frontend or smartphone application.",
+            example = "free text",
+            requiredMode = Schema.RequiredMode.NOT_REQUIRED
+    )
+    protected String techContext;
 
     // ==========================
     // Constructors
@@ -83,5 +90,13 @@ public class PrivTicketCreationBody {
 
     public void setEmail(String email) {
         this.email = email;
+    }
+
+    public String getTechContext() {
+        return techContext;
+    }
+
+    public void setTechContext(String techContext) {
+        this.techContext = techContext;
     }
 }

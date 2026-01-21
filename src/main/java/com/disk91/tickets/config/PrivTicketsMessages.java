@@ -28,7 +28,7 @@ import java.util.Locale;
 @Configuration
 public class PrivTicketsMessages {
     @Bean
-    public MessageSource  messageSource() {
+    public MessageSource  messageTicketSource() {
         ReloadableResourceBundleMessageSource messageSource = new ReloadableResourceBundleMessageSource();
         messageSource.setBasename("file:configuration/tickets.messages");
         messageSource.setDefaultLocale(Locale.ENGLISH);
