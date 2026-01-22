@@ -117,7 +117,6 @@ public class PrivTicketsTestsService {
         body.setContent("this is a good content");
         try {
             PrivTicketCreationResponseItf r = privTicketsService.createPublicTicket(
-                    null,
                     body,
                     commonTestsService.fakeRequest,
                     500
@@ -127,7 +126,6 @@ public class PrivTicketsTestsService {
             // change 1 letter and it may be different
             body.setContent("this is a good contEnt");
             PrivTicketCreationResponseItf r2 = privTicketsService.createPublicTicket(
-                    null,
                     body,
                     commonTestsService.fakeRequest,
                     500
@@ -139,7 +137,6 @@ public class PrivTicketsTestsService {
             }
             Now.sleep(500); // time slot out
             PrivTicketCreationResponseItf r3 = privTicketsService.createPublicTicket(
-                    null,
                     body,
                     commonTestsService.fakeRequest,
                     500
@@ -152,7 +149,6 @@ public class PrivTicketsTestsService {
             // test validation, should work as the we check slot-1
             body.setConfirmationCode(r2.getConfirmationCode());
             PrivTicketCreationResponseItf r4 = privTicketsService.createPublicTicket(
-                    null,
                     body,
                     commonTestsService.fakeRequest,
                     500
@@ -165,7 +161,6 @@ public class PrivTicketsTestsService {
             Now.sleep(510);
             try {
                 PrivTicketCreationResponseItf r5 = privTicketsService.createPublicTicket(
-                        null,
                         body,
                         commonTestsService.fakeRequest,
                         500
@@ -176,16 +171,10 @@ public class PrivTicketsTestsService {
             } catch ( ITRightException x ) {
                 commonTestsService.success("[ticket] correctly failed to create ticket after confirmation code timeout : {}", x.getMessage());
             }
-
-
-            //commonTestsService.error("[ticket] Ticket created with id {}", t.getId());
-            //throw new ITParseException("[users] failed in anonymous ticket creation with malicious content");
         } catch (ITRightException | ITParseException | ITNotFoundException x) {
             commonTestsService.error("[ticket] failed to create ticket : {}", x.getMessage());
             throw new ITParseException("[ticket] failed in anonymous ticket from public function");
         }
-
-
 
     }
 

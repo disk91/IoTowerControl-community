@@ -64,6 +64,9 @@ public class PrivTicketsService {
     protected final EmailTools emailTools;
     protected final PrivTicketsMessages privTicketsMessages;
 
+    // when we want to return to anonymous user a fake ticket id let's have a system to make it real a bit...
+    protected long fakeTicketId = 625;
+
     public PrivTicketsService(
             UserCommon _userCommon,
             CommonConfig _commonConfig,
@@ -298,6 +301,7 @@ public class PrivTicketsService {
 
         // Persist ticket
         PrivTicket saved = privTicketRepository.save(_tick);
+        this.fakeTicketId = saved.getId()+1;
 
         // Inform ticket manager about this new ticket
         if ( !ticketsConfig.getTicketsManagerEmail().isEmpty() ) {
@@ -311,6 +315,15 @@ public class PrivTicketsService {
 
         return saved;
 
+    }
+
+    /**
+     * Stupid function to return a fake ticket id that looks a beat viable
+     * @return
+     */
+    public long getNextFakeTicketId() {
+        this.fakeTicketId += (long)(Math.random() * 3) + 1;
+        return this.fakeTicketId;
     }
 
     // =====================================================================================================
@@ -340,7 +353,6 @@ public class PrivTicketsService {
      * ITParseException will conduct to an information to the requestor
      * ITRightException will conduct to a acceptation for the requestor
      *
-     * @param requester
      * @param body
      * @param req
      * @param slotDurationMs - define the slot duration in milliseconds (30 seconds typical) for token validity mostly for testing purpose
@@ -350,7 +362,6 @@ public class PrivTicketsService {
      * @throws ITNotFoundException
      */
     public PrivTicketCreationResponseItf createPublicTicket(
-            String requester,
             PrivTicketCreationBody body,
             HttpServletRequest req,
             long slotDurationMs

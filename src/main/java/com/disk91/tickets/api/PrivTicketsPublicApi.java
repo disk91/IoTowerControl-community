@@ -1,0 +1,111 @@
+/*
+ * Copyright (c) - Paul Pinault (aka disk91) - 2026.
+ *
+ *    This software component is proprietary and may not be used without prior agreement
+ *    and obtaining a license provided by its author. This software must not be
+ *    redistributed in source code form that could be converted to a free/open-source license.
+ *
+ *    The above copyright notice and this permission notice shall be included in all copies or
+ *    substantial portions of the Software.
+ *
+ *    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ *    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+ *    FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS
+ *    OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+ *    WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+ *    IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+ */
+package com.disk91.tickets.api;
+
+import com.disk91.common.api.interfaces.ActionResult;
+import com.disk91.common.tools.HexCodingTools;
+import com.disk91.common.tools.RandomString;
+import com.disk91.common.tools.exceptions.ITNotFoundException;
+import com.disk91.common.tools.exceptions.ITParseException;
+import com.disk91.common.tools.exceptions.ITRightException;
+import com.disk91.tickets.api.interfaces.PrivTicketCreationBody;
+import com.disk91.tickets.api.interfaces.PrivTicketCreationResponseItf;
+import com.disk91.tickets.services.PrivTicketsService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletRequest;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.*;
+
+@Tag( name = "Tickets public management", description = "Operation w/o authentication required" )
+@CrossOrigin
+@RequestMapping(value = "/tickets/1.0/public")
+@RestController
+public class PrivTicketsPublicApi {
+
+    private final Logger log = LoggerFactory.getLogger(this.getClass());
+
+    @Autowired
+    protected PrivTicketsService ticketsService;
+
+    /**
+     * Create a new ticket w/o being authenticated
+     *
+     * This endpoint allows an anonymous user to create a new ticket. the ticket contains markdown content and requires
+     * an email. The ticket creation is a two phase process where the user must confirm the ticket creation with a code
+     * returned by this endpoint. Not a large security but avoid dumb bots to create tickets.
+     * When a misusage is identified, the response will be like a success to avoid giving information to attackers.
+     *
+     */
+    @Operation(
+            summary = "Create a new ticket.",
+            description = "This allows an anonymous user to create a ticket. " +
+                          "This tickets contains Markdown content and will be validated or rejected based on basic validation rules. " +
+                          "Ticket creation requires a two step call, first get a code to be added to the second call to confirm the creation. ",
+            responses = {
+                    @ApiResponse(responseCode = "200", description = "Ticket acepeted", content = @Content(schema = @Schema(implementation = PrivTicketCreationResponseItf.class))),
+                    @ApiResponse(responseCode = "201", description = "Ticket created", content = @Content(schema = @Schema(implementation = PrivTicketCreationResponseItf.class))),
+                    @ApiResponse(responseCode = "400", description = "Parse Error", content = @Content(schema = @Schema(implementation = ActionResult.class)))
+            }
+    )
+    @RequestMapping(
+            value = "",
+            produces = "application/json",
+            method = RequestMethod.POST
+    )
+    // ----------------------------------------------------------------------
+    public ResponseEntity<?> postCreatePublicTicket(
+            HttpServletRequest request,
+            @RequestBody(required = true) PrivTicketCreationBody body
+    ) {
+        try {
+            // Delegate creation to the service
+            PrivTicketCreationResponseItf r = ticketsService.createPublicTicket(body, request, 30000L);
+            if ( r.getTicketId() == 0 ) return new ResponseEntity<>(r, HttpStatus.OK);
+            else return new ResponseEntity<>(r, HttpStatus.CREATED);
+        } catch (ITParseException  | ITNotFoundException e) {
+            return new ResponseEntity<>(ActionResult.BADREQUEST(e.getMessage()), HttpStatus.BAD_REQUEST);
+        } catch (ITRightException e) {
+            if ( body.getConfirmationCode().isEmpty() ) {
+                // first step
+                PrivTicketCreationResponseItf r= new PrivTicketCreationResponseItf();
+                r.setTicketId(0);
+                r.setConfirmationCode(HexCodingTools.getRandomHexString(8).toUpperCase());
+                return new ResponseEntity<>(r, HttpStatus.OK);
+            } else {
+                // second step with invalid code
+                PrivTicketCreationResponseItf r= new PrivTicketCreationResponseItf();
+                r.setTicketId(ticketsService.getNextFakeTicketId());
+                return new ResponseEntity<>(r, HttpStatus.CREATED);
+            }
+        } catch (Exception e) {
+            log.error("[tickets] Unexpected error while creating ticket: {}", e.getMessage(), e);
+            return new ResponseEntity<>(ActionResult.BADREQUEST("ticket-creation-failed"), HttpStatus.BAD_REQUEST);
+        }
+    }
+
+
+}
