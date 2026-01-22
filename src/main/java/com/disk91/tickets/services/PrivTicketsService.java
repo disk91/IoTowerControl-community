@@ -19,6 +19,7 @@ package com.disk91.tickets.services;
 
 import com.disk91.common.config.CommonConfig;
 import com.disk91.common.tools.*;
+import com.disk91.tickets.api.interfaces.PrivTicketCreationResponseItf;
 import com.disk91.tickets.config.PrivTicketsMessages;
 import com.disk91.tickets.config.TicketsConfig;
 import com.disk91.tickets.pdb.repositories.PrivTicketMessageRepository;
@@ -164,7 +165,14 @@ public class PrivTicketsService {
     }
 
     /**
-     * Create a new ticket and the initial message
+     * Create a new ticket
+     *
+     * A ticket is created by a user who may be anonymous (contact form) or an authenticated user.
+     * The content can be written in Markdown and a minimal cleanup is performed to secure the content.
+     * There will be a rejection in case of non-compliant content, an invalid email address, or rejection by a filter.
+     * If everything goes well, the ticket is created and administrators are notified by email or other configured means.
+     * In the case of an anonymous ticket creation, additional control measures are implemented upstream of this call.
+     *
      * @param requester - login or apikey of the requester
      * @param body - request body containing topic and content
      * @param req - http request for tracing (IP...) optional
@@ -304,6 +312,130 @@ public class PrivTicketsService {
         return saved;
 
     }
+
+    // =====================================================================================================
+    // FRONT-END API / Ticket Creation ( public )
+    // =====================================================================================================
+
+    /**
+     * This function allows creation of a public ticket by an anonymous user using an email address.
+     *
+     * It acts as an anti-spam mechanism that filters ticket creation requests. In principle,
+     * the function is called first to obtain a confirmation code returned in the API response body
+     * (in PrivTicketCreationResponseItf). If the request body contains a confirmation code, the code
+     * is validated and the ticket is created; otherwise, a random ticket Id is returned as if the
+     * operation succeeded but no creation is performed.
+     * When the code is valid, creation is delegated to the standard createTicket function.
+     *
+     * In the first pass, the confirmation code is computed by hashing the title, email, a hash derived
+     * from the configuration key `ticket.public.creation.salt`, and the current 30-second timeslot.
+     * The result is reduced to an 8-char string.
+     * During verification in the second phase, the code is checked using the same method but also
+     * allowing slot -1 to provide a small time tolerance.
+     *
+     * In the first phase, we also verify that the email is valid and not filtered (as in createTicket),
+     * and we check that the title or content do not contain forbidden words defined by a list of regexes
+     * configurable via `ticket.public.content.filters`.
+     *
+     * ITParseException will conduct to an information to the requestor
+     * ITRightException will conduct to a acceptation for the requestor
+     *
+     * @param requester
+     * @param body
+     * @param req
+     * @param slotDurationMs - define the slot duration in milliseconds (30 seconds typical) for token validity mostly for testing purpose
+     * @return
+     * @throws ITParseException
+     * @throws ITRightException
+     * @throws ITNotFoundException
+     */
+    public PrivTicketCreationResponseItf createPublicTicket(
+            String requester,
+            PrivTicketCreationBody body,
+            HttpServletRequest req,
+            long slotDurationMs
+    ) throws ITParseException, ITRightException, ITNotFoundException {
+
+        // Validate body presence
+        if ( body == null ) {
+            throw new ITParseException("ticket-creation-body-empty");
+        }
+
+        // Basic checks (reuse createTicket rules for topic/content length)
+        if ( body.getTopic() == null || body.getTopic().trim().length() < 5 ) {
+            throw new ITParseException("ticket-creation-content-too-short");
+        }
+        if ( body.getContent() == null || body.getContent().trim().length() < 5 ) {
+            throw new ITParseException("ticket-creation-content-too-short");
+        }
+
+        // Email must be present for public creation
+        if ( body.getEmail() == null || body.getEmail().isEmpty() || !Tools.isValidEmailSyntax(body.getEmail()) ) {
+            log.debug("[tickets] Public ticket creation without / invalid email from {}", Tools.getRemoteIp(req));
+            throw new ITParseException("ticket-creation-public-email-missing-invalid");
+        }
+
+        // Validate email syntax and filters
+        if (  !Tools.isAcceptedEmailSyntax(body.getEmail(), ticketsConfig.getTicketsPublicCreationEmailFilters()) ) {
+            log.debug("[tickets] Public ticket creation with invalid/filtered email {} from {}", body.getEmail(), Tools.getRemoteIp(req));
+            throw new ITRightException("tickets-creation-anonymous-invalid-email");
+        }
+
+        // Check content against public content filters
+        if (    !Tools.isAcceptedStringSyntax(body.getTopic(),ticketsConfig.getTicketAnonymousContentFilters())
+             || !Tools.isAcceptedStringSyntax(body.getContent(),ticketsConfig.getTicketAnonymousContentFilters())
+        ){
+            throw new ITRightException("tickets-creation-anonymous-invalid-content");
+        }
+
+        // Prepare response object
+        PrivTicketCreationResponseItf resp = new PrivTicketCreationResponseItf();
+
+        // Compute 30-second slot based OTP-like confirmation code
+        long slot = Now.NowUtcMs() / slotDurationMs;
+        final String salt = ticketsConfig.getTicketAnonymousHashSalt();
+
+        // Helper to compute code for a given slot of time
+        java.util.function.LongFunction<String> computeCodeForSlot = (long s) -> {
+            String input = body.getTopic().trim() + "|" + body.getContent().trim() + "|" + salt + "|" + s;
+            String hex = EncryptionHelper.hashSha256(input);
+            return hex.substring(0, Math.min(8, hex.length()));
+        };
+
+        // If caller provided a confirmation code, validate it
+        if ( body.getConfirmationCode() != null && !body.getConfirmationCode().isBlank() ) {
+            String expected0 = computeCodeForSlot.apply(slot);
+            String expected1 = computeCodeForSlot.apply(slot - 1);
+            if ( body.getConfirmationCode().equalsIgnoreCase(expected0) || body.getConfirmationCode().equalsIgnoreCase(expected1) ) {
+                // Code validated -> create ticket as anonymous
+                PrivTicket created = createTicket(null, body, req);
+                resp.setTicketId(created.getId());
+                resp.setConfirmationCode("");
+                log.debug("[tickets] Public ticket created with id {} from {}", created.getId(), Tools.getRemoteIp(req));
+                return resp;
+            } else {
+                log.warn("[tickets] Public ticket creation with invalid confirmation code from {}", Tools.getRemoteIp(req));
+                throw new ITRightException("ticket-public-confirmation-invalid");
+            }
+        }
+
+        // No code provided -> return a confirmation code to the caller without creating the ticket
+        String code = computeCodeForSlot.apply(slot);
+        resp.setTicketId(0);
+        resp.setConfirmationCode(code);
+        return resp;
+    }
+
+
+    // =====================================================================================================
+    // Find Tickets
+    // =====================================================================================================
+
+    public PrivTicket getTicketById(long ticketId) throws ITNotFoundException {
+        return privTicketRepository.findById(ticketId).orElseThrow(()->new ITNotFoundException("tickets-ticket-not-found"));
+    }
+
+
 
     // =====================================================================================================
     // Hard delete ticket & cascade messages

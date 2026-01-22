@@ -2,10 +2,12 @@ package com.disk91.tickets.tests;
 
 import com.disk91.common.config.CommonConfig;
 import com.disk91.common.tests.CommonTestsService;
+import com.disk91.common.tools.Now;
 import com.disk91.common.tools.exceptions.ITNotFoundException;
 import com.disk91.common.tools.exceptions.ITParseException;
 import com.disk91.common.tools.exceptions.ITRightException;
 import com.disk91.tickets.api.interfaces.PrivTicketCreationBody;
+import com.disk91.tickets.api.interfaces.PrivTicketCreationResponseItf;
 import com.disk91.tickets.pdb.entities.PrivTicket;
 import com.disk91.tickets.services.PrivTicketsService;
 import org.slf4j.Logger;
@@ -56,7 +58,7 @@ public class PrivTicketsTestsService {
             commonTestsService.success("[ticket] Ticket created with id {}", t.getId());
         } catch (ITRightException | ITParseException | ITNotFoundException x) {
             commonTestsService.error("[ticket] failed to create ticket : {}", x.getMessage());
-            throw new ITParseException("[users] failed in anonymous ticket creation");
+            throw new ITParseException("[ticket] failed in anonymous ticket creation");
         }
 
         // create an anonymous ticket with invalid email
@@ -70,7 +72,7 @@ public class PrivTicketsTestsService {
             );
             toBeDeletedTickets.add(t);
             commonTestsService.error("[ticket] Ticket created with id {}", t.getId());
-            throw new ITParseException("[users] failed in anonymous ticket creation with invalid email");
+            throw new ITParseException("[ticket] failed in anonymous ticket creation with invalid email");
         } catch (ITRightException | ITParseException | ITNotFoundException x) {
             commonTestsService.success("[ticket] failed to create ticket : {}", x.getMessage());
         }
@@ -87,7 +89,7 @@ public class PrivTicketsTestsService {
             );
             toBeDeletedTickets.add(t);
             commonTestsService.error("[ticket] Ticket created with id {}", t.getId());
-            throw new ITParseException("[users] failed in anonymous ticket creation with malicious topic");
+            throw new ITParseException("[ticket] failed in anonymous ticket creation with malicious topic");
         } catch (ITRightException | ITParseException | ITNotFoundException x) {
             commonTestsService.success("[ticket] failed to create ticket : {}", x.getMessage());
         }
@@ -104,11 +106,97 @@ public class PrivTicketsTestsService {
             );
             toBeDeletedTickets.add(t);
             commonTestsService.error("[ticket] Ticket created with id {}", t.getId());
-            throw new ITParseException("[users] failed in anonymous ticket creation with malicious content");
+            throw new ITParseException("[ticket] failed in anonymous ticket creation with malicious content");
         } catch (ITRightException | ITParseException | ITNotFoundException x) {
             commonTestsService.success("[ticket] failed to create ticket : {}", x.getMessage());
         }
 
+
+        // create an anonymous ticket using the public function
+        commonTestsService.info("[tickets] Create a valid ticket from public function");
+        body.setContent("this is a good content");
+        try {
+            PrivTicketCreationResponseItf r = privTicketsService.createPublicTicket(
+                    null,
+                    body,
+                    commonTestsService.fakeRequest,
+                    500
+            );
+            commonTestsService.info("Received the confirmation code {}",r.getConfirmationCode());
+
+            // change 1 letter and it may be different
+            body.setContent("this is a good contEnt");
+            PrivTicketCreationResponseItf r2 = privTicketsService.createPublicTicket(
+                    null,
+                    body,
+                    commonTestsService.fakeRequest,
+                    500
+            );
+            commonTestsService.info("Received the confirmation code {}",r2.getConfirmationCode());
+            if ( r.getConfirmationCode().equals(r2.getConfirmationCode()) ) {
+                commonTestsService.error("[ticket] Equal confirmation with different content");
+                throw new ITParseException("[ticket] the two confirmation codes are identical, they should not be");
+            }
+            Now.sleep(500); // time slot out
+            PrivTicketCreationResponseItf r3 = privTicketsService.createPublicTicket(
+                    null,
+                    body,
+                    commonTestsService.fakeRequest,
+                    500
+            );
+            commonTestsService.info("Received the confirmation code {}",r3.getConfirmationCode());
+            if ( r2.getConfirmationCode().equals(r3.getConfirmationCode()) ) {
+                commonTestsService.error("[ticket] Equal confirmation with different time slot");
+                throw new ITParseException("[ticket] the two confirmation codes are identical, they should not be");
+            }
+            // test validation, should work as the we check slot-1
+            body.setConfirmationCode(r2.getConfirmationCode());
+            PrivTicketCreationResponseItf r4 = privTicketsService.createPublicTicket(
+                    null,
+                    body,
+                    commonTestsService.fakeRequest,
+                    500
+            );
+            if ( r4.getTicketId() > 0 ) {
+                commonTestsService.success("[ticket] Anonymous ticket has been created with id {}", r4.getTicketId());
+                addTicketWithId(r4.getTicketId());
+            }
+            // test rejection with one more slot
+            Now.sleep(510);
+            try {
+                PrivTicketCreationResponseItf r5 = privTicketsService.createPublicTicket(
+                        null,
+                        body,
+                        commonTestsService.fakeRequest,
+                        500
+                );
+                commonTestsService.error("[ticket] Anonymous ticket has been created with id {}", r5.getTicketId());
+                addTicketWithId(r5.getTicketId());
+                throw new ITParseException("[ticket] Anonymous ticket failed to reject expired code.");
+            } catch ( ITRightException x ) {
+                commonTestsService.success("[ticket] correctly failed to create ticket after confirmation code timeout : {}", x.getMessage());
+            }
+
+
+            //commonTestsService.error("[ticket] Ticket created with id {}", t.getId());
+            //throw new ITParseException("[users] failed in anonymous ticket creation with malicious content");
+        } catch (ITRightException | ITParseException | ITNotFoundException x) {
+            commonTestsService.error("[ticket] failed to create ticket : {}", x.getMessage());
+            throw new ITParseException("[ticket] failed in anonymous ticket from public function");
+        }
+
+
+
+    }
+
+    protected void addTicketWithId(long id) throws ITNotFoundException {
+        try {
+            PrivTicket t = privTicketsService.getTicketById(id);
+            toBeDeletedTickets.add(t);
+        } catch (ITNotFoundException x) {
+            commonTestsService.error("[tickets] Failed to find ticket with id {} to add it to deletion list", id);
+            throw x;
+        }
     }
 
 
