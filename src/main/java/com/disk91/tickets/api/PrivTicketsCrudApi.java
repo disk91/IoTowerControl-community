@@ -21,9 +21,14 @@ import com.disk91.common.api.interfaces.ActionResult;
 import com.disk91.common.tools.exceptions.ITNotFoundException;
 import com.disk91.common.tools.exceptions.ITParseException;
 import com.disk91.common.tools.exceptions.ITRightException;
+import com.disk91.tickets.api.interfaces.PrivTicketAbstractResponseItf;
 import com.disk91.tickets.api.interfaces.PrivTicketCreationBody;
+import com.disk91.tickets.api.interfaces.PrivTicketCreationResponseItf;
+import com.disk91.tickets.pdb.entities.PrivTicket;
 import com.disk91.tickets.services.PrivTicketsService;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.ArraySchema;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
@@ -36,6 +41,9 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
+
+import java.util.List;
+import java.util.Optional;
 
 @Tag( name = "Tickets management", description = "CRUD operation on tickets" )
 @CrossOrigin
@@ -61,7 +69,7 @@ public class PrivTicketsCrudApi {
                           "This tickets contains Markdown content and will be validated or rejected based on basic validation rules. " +
                           "Ticket creation will start a ticket processing workflow.",
             responses = {
-                    @ApiResponse(responseCode = "201", description = "Ticket created", content = @Content(schema = @Schema(implementation = ActionResult.class))),
+                    @ApiResponse(responseCode = "201", description = "Ticket created", content = @Content(schema = @Schema(implementation = PrivTicketCreationResponseItf.class))),
                     @ApiResponse(responseCode = "400", description = "Parse Error", content = @Content(schema = @Schema(implementation = ActionResult.class))),
                     @ApiResponse(responseCode = "403", description = "Forbidden", content = @Content(schema = @Schema(implementation = ActionResult.class)))
             }
@@ -80,8 +88,11 @@ public class PrivTicketsCrudApi {
         try {
             String requester = request.getUserPrincipal().getName();
             // Delegate creation to the service
-            ticketsService.createTicket(requester, body, request);
-            return new ResponseEntity<>(ActionResult.CREATED("ticket-new-ticket-created"), HttpStatus.CREATED);
+            PrivTicket t = ticketsService.createTicket(requester, body, request);
+            PrivTicketCreationResponseItf r = new PrivTicketCreationResponseItf();
+            r.setTicketId(t.getId());
+            r.setConfirmationCode("");
+            return new ResponseEntity<>(r, HttpStatus.CREATED);
         } catch (ITParseException  | ITNotFoundException e) {
             return new ResponseEntity<>(ActionResult.BADREQUEST(e.getMessage()), HttpStatus.BAD_REQUEST);
         } catch (ITRightException e) {
@@ -89,6 +100,54 @@ public class PrivTicketsCrudApi {
         } catch (Exception e) {
             log.error("[tickets] Unexpected error while creating ticket: {}", e.getMessage(), e);
             return new ResponseEntity<>(ActionResult.BADREQUEST("ticket-creation-failed"), HttpStatus.BAD_REQUEST);
+        }
+    }
+
+    /**
+     * List user owned tickets open or any status depending on param
+     *
+     * This endpoint allows a logged user to list all his own tickets ( tickets created by the user ). This list does not
+     * come with the associated response, the response will be provided when query a single ticket details.
+     * This just returns title and status of the tickets.
+     *
+     */
+    @Operation(
+            summary = "List my own tickets.",
+            description = "This endpoint allows a logged user to list all his own tickets ( tickets created by the user ). This list does not " +
+                    "come with the associated response, the response will be provided when query a single ticket details. " +
+                    "This just returns title and status of the tickets. As an option, your can get also closed tickets. No need to be a ROLE_SUPPORT_USER so " +
+                    "users can access past tickets.",
+            responses = {
+                    @ApiResponse(responseCode = "200", description = "Tickets list",
+                            content = @Content(array = @ArraySchema(schema = @Schema( implementation = PrivTicketAbstractResponseItf.class)))),
+                    @ApiResponse(responseCode = "400", description = "Parse Error", content = @Content(schema = @Schema(implementation = ActionResult.class))),
+                    @ApiResponse(responseCode = "403", description = "Forbidden", content = @Content(schema = @Schema(implementation = ActionResult.class)))
+            }
+    )
+    @RequestMapping(
+            value = "",
+            produces = "application/json",
+            method = RequestMethod.GET
+    )
+    @PreAuthorize("hasRole('ROLE_LOGIN_COMPLETE')")
+    // ----------------------------------------------------------------------
+    public ResponseEntity<?> getListTickets(
+            HttpServletRequest request,
+            @Parameter(required = false, name = "closed", description = "show closed tickets, as well, when true")
+            @RequestParam("closed") Optional<String> closed
+    ) {
+        try {
+            String requester = request.getUserPrincipal().getName();
+            List<PrivTicketAbstractResponseItf> tickets = ticketsService.listTickets(
+                    requester,
+                    closed.isPresent() && closed.get().equalsIgnoreCase("true"),
+                    request
+            );
+            return new ResponseEntity<>(tickets, HttpStatus.OK);
+        } catch (ITParseException e) {
+            return new ResponseEntity<>(ActionResult.BADREQUEST(e.getMessage()), HttpStatus.BAD_REQUEST);
+        } catch (ITRightException e) {
+            return new ResponseEntity<>(ActionResult.FORBIDDEN(e.getMessage()), HttpStatus.FORBIDDEN);
         }
     }
 

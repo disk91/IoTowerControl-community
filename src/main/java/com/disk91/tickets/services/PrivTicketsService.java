@@ -19,6 +19,7 @@ package com.disk91.tickets.services;
 
 import com.disk91.common.config.CommonConfig;
 import com.disk91.common.tools.*;
+import com.disk91.tickets.api.interfaces.PrivTicketAbstractResponseItf;
 import com.disk91.tickets.api.interfaces.PrivTicketCreationResponseItf;
 import com.disk91.tickets.config.PrivTicketsMessages;
 import com.disk91.tickets.config.TicketsConfig;
@@ -46,6 +47,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import com.disk91.tickets.api.interfaces.PrivTicketCreationBody;
 
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 
 @Service
@@ -444,6 +446,38 @@ public class PrivTicketsService {
 
     public PrivTicket getTicketById(long ticketId) throws ITNotFoundException {
         return privTicketRepository.findById(ticketId).orElseThrow(()->new ITNotFoundException("tickets-ticket-not-found"));
+    }
+
+    /**
+     * List the tickets owned by the requester. When closedAsWell is true, closed tickets are included.
+     * This is just a summary list without messages and content.
+     *
+     * @param requester
+     * @param closedAsWell
+     * @param request
+     * @return
+     */
+    public List<PrivTicketAbstractResponseItf> listTickets(
+            String requester,
+            boolean closedAsWell,
+            HttpServletRequest request
+    ) throws ITParseException, ITRightException {
+
+        ArrayList<String> status = new ArrayList<>();
+        status.add(PrivTicketStatus.OPEN.name());
+        status.add(PrivTicketStatus.RESP_PENDING.name());
+        if ( closedAsWell ) {
+            status.add(PrivTicketStatus.CLOSED.name());
+            status.add(PrivTicketStatus.CLOSED_KB.name());
+        }
+        List<PrivTicket> tickets = privTicketRepository.findByUserLoginAndStatusInOrderByIdDesc(requester,status);
+
+        ArrayList<PrivTicketAbstractResponseItf> response = new ArrayList<>();
+        for ( PrivTicket t : tickets ) {
+            PrivTicketAbstractResponseItf tick = PrivTicketAbstractResponseItf.initFromTicket(t);
+            response.add(tick);
+        }
+        return response;
     }
 
 
