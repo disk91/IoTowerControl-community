@@ -74,7 +74,7 @@ public class TicketsConfig {
         return ticketsAnonymousViewKeyExpiration;
     }
 
-    @Value("${tickets.anonymous.encryption.iv:4fee91822bce48331d6ac0d69d978492")
+    @Value("${tickets.anonymous.encryption.iv:4fee91822bce48331d6ac0d69d978492}")
     protected String ticketsAnonymousEncryptionIv;
     public String getTicketsAnonymousEncryptionIv() {
         return ticketsAnonymousEncryptionIv;

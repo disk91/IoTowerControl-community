@@ -54,6 +54,17 @@ public class PrivTicketsTestsService {
                     body,
                     commonTestsService.fakeRequest
             );
+            // check the email encryption
+            if ( t.getUserLogin().compareTo(body.getEmail()) == 0 ) {
+                throw new ITParseException("[ticket] ticket email has not been encrypted");
+            }
+            if (!t.getUserLogin().startsWith("email_")) {
+                throw new ITParseException("[ticket] ticket email has not been encrypted properly");
+            }
+            if ( t.getUserLogin().startsWith("email_null") ) {
+                throw new ITParseException("[ticket] ticket email has not been encrypted properly (null case)");
+            }
+
             toBeDeletedTickets.add(t);
             commonTestsService.success("[ticket] Ticket created with id {}", t.getId());
         } catch (ITRightException | ITParseException | ITNotFoundException x) {

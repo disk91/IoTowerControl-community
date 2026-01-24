@@ -24,8 +24,6 @@ import com.disk91.common.tools.exceptions.ITRightException;
 import com.disk91.tickets.api.interfaces.PrivTicketCreationBody;
 import com.disk91.tickets.services.PrivTicketsService;
 import io.swagger.v3.oas.annotations.Operation;
-import io.swagger.v3.oas.annotations.Parameter;
-import io.swagger.v3.oas.annotations.media.ArraySchema;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
@@ -38,8 +36,6 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
-
-import java.util.List;
 
 @Tag( name = "Tickets management", description = "CRUD operation on tickets" )
 @CrossOrigin

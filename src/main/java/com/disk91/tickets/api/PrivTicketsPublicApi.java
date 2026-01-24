@@ -72,7 +72,7 @@ public class PrivTicketsPublicApi {
             }
     )
     @RequestMapping(
-            value = "",
+            value = "/create",
             produces = "application/json",
             method = RequestMethod.POST
     )
