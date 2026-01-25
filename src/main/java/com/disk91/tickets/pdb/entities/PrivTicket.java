@@ -101,6 +101,14 @@ public class PrivTicket {
     @Column(name = "tech_context", columnDefinition = "text", nullable = true)
     protected String techContext;
 
+    // User Response Pending flag (user is expected to respond)
+    @Column(name = "user_pending", columnDefinition = "boolean default false", nullable = false)
+    protected boolean userPending = false;
+
+    // Admin Response Pending flag (admin is expected to respond)
+    @Column(name = "admin_pending", columnDefinition = "boolean default false", nullable = false)
+    protected boolean adminPending = false;
+
     // ================================================================================================================
 
 
@@ -218,5 +226,21 @@ public class PrivTicket {
 
     public void setTechContext(String techContext) {
         this.techContext = techContext;
+    }
+
+    public boolean isUserPending() {
+        return userPending;
+    }
+
+    public void setUserPending(boolean userPending) {
+        this.userPending = userPending;
+    }
+
+    public boolean isAdminPending() {
+        return adminPending;
+    }
+
+    public void setAdminPending(boolean adminPending) {
+        this.adminPending = adminPending;
     }
 }

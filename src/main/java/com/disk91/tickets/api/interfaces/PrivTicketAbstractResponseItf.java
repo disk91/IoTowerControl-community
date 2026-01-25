@@ -57,6 +57,12 @@ public class PrivTicketAbstractResponseItf {
     )
     protected String status;
 
+    @Schema(
+            description = "A response of Admin has been posted and is waiting for your feedback",
+            example = "true",
+            requiredMode = Schema.RequiredMode.REQUIRED
+    )
+    protected boolean userPending;
 
     // ==========================
     // Constructors
@@ -76,6 +82,7 @@ public class PrivTicketAbstractResponseItf {
                 t.setStatus("CLOSED");
                 break;
         }
+        t.setUserPending(ticket.isUserPending());
         return t;
     }
 
@@ -112,5 +119,13 @@ public class PrivTicketAbstractResponseItf {
 
     public void setStatus(String status) {
         this.status = status;
+    }
+
+    public boolean isUserPending() {
+        return userPending;
+    }
+
+    public void setUserPending(boolean userPending) {
+        this.userPending = userPending;
     }
 }

@@ -23,6 +23,7 @@ import org.springframework.data.repository.CrudRepository;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.List;
 import java.util.UUID;
 
 @Repository
@@ -33,4 +34,6 @@ public interface PrivTicketMessageRepository extends CrudRepository<PrivTicketMe
     @Transactional
     void deleteByTicketId(long ticketId);
 
+    // Get the Messages for a ticket ordered by creation date ascending
+    List<PrivTicketMessage> findByTicketIdOrderByCreationMsAsc(long ticketId);
 }

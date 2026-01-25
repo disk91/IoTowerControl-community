@@ -19,14 +19,15 @@ package com.disk91.tickets.services;
 
 import com.disk91.common.config.CommonConfig;
 import com.disk91.common.tools.*;
-import com.disk91.tickets.api.interfaces.PrivTicketAbstractResponseItf;
-import com.disk91.tickets.api.interfaces.PrivTicketCreationResponseItf;
+import com.disk91.tickets.api.interfaces.*;
 import com.disk91.tickets.config.PrivTicketsMessages;
 import com.disk91.tickets.config.TicketsConfig;
+import com.disk91.tickets.pdb.entities.PrivTicketMessage;
 import com.disk91.tickets.pdb.repositories.PrivTicketMessageRepository;
 import com.disk91.tickets.pdb.repositories.PrivTicketRepository;
 import com.disk91.users.mdb.entities.User;
 import com.disk91.users.services.UserCommon;
+import com.disk91.users.services.UsersRolesCache;
 import org.commonmark.node.AbstractVisitor;
 import org.commonmark.node.Node;
 import org.commonmark.node.Text;
@@ -44,7 +45,6 @@ import com.disk91.common.tools.exceptions.ITNotFoundException;
 import com.disk91.common.tools.exceptions.ITParseException;
 import com.disk91.common.tools.exceptions.ITRightException;
 import jakarta.servlet.http.HttpServletRequest;
-import com.disk91.tickets.api.interfaces.PrivTicketCreationBody;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -64,6 +64,7 @@ public class PrivTicketsService {
     protected final PrivTicketMessageRepository privTicketMessageRepository;
     protected final TicketsConfig ticketsConfig;
     protected final EmailTools emailTools;
+    protected final DiscordTools discordTools;
     protected final PrivTicketsMessages privTicketsMessages;
 
     // when we want to return to anonymous user a fake ticket id let's have a system to make it real a bit...
@@ -76,6 +77,7 @@ public class PrivTicketsService {
             PrivTicketMessageRepository _privTicketMessageRepository,
             TicketsConfig _ticketsConfig,
             EmailTools _emailTools,
+            DiscordTools _discordTools,
             PrivTicketsMessages _privTicketsMessages
     ) {
         this.userCommon = _userCommon;
@@ -84,6 +86,7 @@ public class PrivTicketsService {
         this.privTicketMessageRepository = _privTicketMessageRepository;
         this.ticketsConfig = _ticketsConfig;
         this.emailTools = _emailTools;
+        this.discordTools = _discordTools;
         this.privTicketsMessages = _privTicketsMessages;
     }
 
@@ -224,10 +227,12 @@ public class PrivTicketsService {
         _topic.accept(new myAbstractMarkdownVisitor());
         _content.accept(new myAbstractMarkdownVisitor());
 
+        // To store as Markdown
         MarkdownRenderer renderer = MarkdownRenderer.builder().build();
         String topic = renderer.render(_topic).trim();
         String content = renderer.render(_content).trim();
 
+        // To post in email later
         TextContentRenderer text = TextContentRenderer.builder().build();
         String topicText = text.render(_topic).trim();
 
@@ -314,9 +319,226 @@ public class PrivTicketsService {
             String _body = privTicketsMessages.messageTicketSource().getMessage("tickets.messages.creation.body", argsBody, locale);
             emailTools.send(ticketsConfig.getTicketsManagerEmail(), _body, _subject, commonConfig.getCommonMailSender());
         }
+        if ( !ticketsConfig.getTicketsDiscordWebhookUrl().isEmpty() ) {
+            Locale locale = Locale.forLanguageTag(commonConfig.getCommonLangDefault());
+            Object[] argsSub = { commonConfig.getCommonServiceName() };
+            String _subject = privTicketsMessages.messageTicketSource().getMessage("tickets.messages.creation.subject", argsSub, locale);
+            Object[] argsBody = { ""+saved.getId(), topicText };
+            String _body = privTicketsMessages.messageTicketSource().getMessage("tickets.messages.creation.body", argsBody, locale);
+            discordTools.send(ticketsConfig.getTicketsDiscordWebhookUrl(), _body, _subject, "");
+        }
 
         return saved;
 
+    }
+
+
+    /**
+     * Add a response to a ticket, for internal use, cover the different cases
+     *
+     * We will add a message to a ticket; if the user is known, depending on their rights, we will verify whether they can modify the ticket.
+     * If the user is anonymous, they must have provided the authentication key and it must still be valid.
+     * If the user has admin rights, they can respond to any ticket.
+     * These responses will trigger dissemination of the information to the appropriate rights-holders so it can be tracked and processed.
+     * The response-pending flag is updated depending on who replies.
+     *
+     * @param requester - login or apikey of the requester
+     * @param body - request body containing topic and content
+     * @param req - http request for tracing (IP...) optional
+     * @throws ITParseException - when the content is invalid
+     * @throws ITRightException - when the requester has not the right to create a ticket
+     * @throws ITNotFoundException - when a referenced entity is not found (rare for creation)
+     */
+    public PrivTicket addMessageOrClose(
+            String requester,
+            PrivTicketUserMessageBody body,
+            HttpServletRequest req
+    ) throws ITParseException, ITRightException, ITNotFoundException {
+
+        // Validate inputs are present and of expected type
+        if ( body == null ) {
+            log.warn("[tickets] Ticket update called with null body by {}", requester);
+            throw new ITParseException("ticket-creation-body-empty");
+        }
+
+        // Make sure we have a content, but we can also jut close the ticket
+        if ( body.getContent() == null || body.getContent().trim().length() < 5 ) {
+            if ( !body.isCloseTicket() ) throw new ITParseException("ticket-creation-content-too-short");
+        }
+
+        // Reject obvious HTML/script injection inside markdown
+        if ( body.getContent().matches("(?s).*<\\s*script\\b.*>.*") || body.getContent().matches("(?s).*<[^>]+>.*") ) {
+            log.warn("[tickets] Ticket content contains HTML/script tags - possible injection by {}", requester);
+            throw new ITParseException("ticket-content-invalid-markdown");
+        }
+
+        // Reject if the user right are not valid ( ROLE_SUPPORT_USER already verified upstream - if not anonymous )
+        PrivTicket ticket = this.getTicketById(body.getId()); // will throw ITNotFoundException if not found
+        boolean authorized = false;
+        boolean isAdmin = false;
+
+        // Check User Ticket still here
+        User ticketOwner = (ticket.getUserLogin().startsWith("email_"))?null:userCommon.getUser(ticket.getUserLogin()); // throws ITNotFoundException if not found
+        if ( ticketOwner != null && !ticketOwner.isActive() ) throw new ITRightException("tickets-update-user-is-inactive");
+
+        // case 1 - anonymous user
+        if ( requester == null && body.getAuthKey() != null && body.getAuthKey().compareTo(ticket.getDirectAccessToken()) == 0 && ticket.getDirectAccessTokenExpiryMs() > Now.NowUtcMs() ) {
+            authorized = true;
+        } else
+        // case 2 - ticket owner
+        if ( requester != null && requester.equals(ticket.getUserLogin()) ) {
+            // verification
+            try {
+                User u = userCommon.getUser(requester); // will throw ITNotFoundException if not valid
+                authorized = true;
+            } catch (ITNotFoundException e) { throw new ITRightException("tickets-ticket-access-denied"); }
+        } else
+        // case 3 - the user is support staff
+        if ( requester != null ) {
+            try {
+                User u = userCommon.getUser(requester); // will throw ITNotFoundException if not valid
+                if ( u.isInRole(UsersRolesCache.StandardRoles.ROLE_SUPPORT_MANAGER) ) {
+                    authorized = true;
+                    isAdmin = true;
+                }
+            } catch (ITNotFoundException e) { throw new ITRightException("tickets-ticket-access-denied"); }
+        }
+        if ( !authorized ) throw new ITRightException("tickets-ticket-access-denied");
+
+        // -- user access is authorized for this ticket now
+
+        // -----------------------------------------------------------
+        // If close only - no response
+        if ( body.isCloseTicket() ) {
+            // close it
+            if ( isAdmin && body.isCloseKb() ) {
+                ticket.setStatus(PrivTicketStatus.CLOSED_KB);
+            } else {
+                ticket.setStatus(PrivTicketStatus.CLOSED);
+            }
+            ticket.setClosedMs(Now.NowUtcMs());
+            ticket.setAdminPending(false);
+            ticket.setUserPending(false);
+            if ( body.getContent() == null || body.getContent().isEmpty() ) {
+                privTicketRepository.save(ticket);
+                return ticket;
+            }
+        } else {
+            // Update the pending flags
+            if (isAdmin) {
+                ticket.setUserPending(true);
+                ticket.setAdminPending(false);
+                ticket.setStatus(PrivTicketStatus.RESP_PENDING);
+            } else {
+                ticket.setUserPending(false);
+                ticket.setAdminPending(true);
+                ticket.setStatus(PrivTicketStatus.RESP_PENDING);
+            }
+        }
+        // --- We have a new message to add ( not just closing, but closing still possible )
+        if (ticketsConfig.isTicketsAllowPublicView()) {
+            ticket.setDirectAccessToken(RandomString.getUUIDString()); // update the access key
+            ticket.setDirectAccessTokenExpiryMs(Now.NowUtcMs()+ticketsConfig.getTicketsPublicViewKeyExpiration() * 1000);
+        }
+        privTicketRepository.save(ticket);
+
+        // -----------------------------------------------------------
+        // Sanitize Markdown content
+        Parser parser = Parser.builder().build();
+        Node _content = parser.parse(body.getContent());
+        _content.accept(new myAbstractMarkdownVisitor());
+
+        MarkdownRenderer renderer = MarkdownRenderer.builder().build();
+        String content = renderer.render(_content).trim();
+        TextContentRenderer text = TextContentRenderer.builder().build();
+        String contentText = text.render(_content).trim(); // to send by email later
+
+        // ---------------------------------------------------------
+        // Create the new Message
+
+        PrivTicketMessage message = new PrivTicketMessage();
+        message.setTicketId(ticket.getId());
+        if (requester == null) {
+            message.setResponderLogin("email_"); // no need to copy ticket email
+        } else {
+            message.setResponderLogin(requester);
+        }
+        message.setCreationMs(Now.NowUtcMs());
+        message.setContent(content);
+        message.setLlmDescription("");
+        if ( isAdmin && body.getAdminContent() != null && ! body.getAdminContent().isEmpty() ) {
+            message.setLlmDescription(body.getAdminContent());
+        }
+        privTicketMessageRepository.save(message);
+
+        // ---------------------------------------------------------
+        // Publish the notifications
+
+        String publicUrl = commonConfig.getCommonServiceFrontBaseUrl()+ticketsConfig.getTicketAnonymousResponseLink(""+ticket.getId(), ticket.getDirectAccessToken());
+        Object[] argsSub = {
+                commonConfig.getCommonServiceName(),    // service name
+                ""+ticket.getId(),                      // ticket id
+                ticket.getTopic(),                      // ticket topic
+                contentText,                            // message content cleaned
+                publicUrl                               // public link for anonymous responses
+        };
+        if ( isAdmin ) {
+            // Tell the ticket owner about the response
+            if (ticketOwner == null) {
+                // This is an anonymous ticket - we need to decrypt the email
+                if ( ticketsConfig.isTicketsAllowAnonymousView() ) {
+                    Locale locale = Locale.forLanguageTag(commonConfig.getCommonLangDefault());
+                    String _subject = privTicketsMessages.messageTicketSource().getMessage("tickets.messages.anon.update.subject", argsSub, locale);
+                    String _body = privTicketsMessages.messageTicketSource().getMessage("tickets.messages.anon.update.body", argsSub, locale);
+                    String email = EncryptionHelper.decrypt(
+                            ticket.getUserLogin().substring(6),
+                            ticketsConfig.getTicketsAnonymousEncryptionIv(),
+                            commonConfig.getEncryptionKey()
+                    );
+                    if (email != null && email.contains("@")) {
+                        emailTools.send(email, _body, _subject, commonConfig.getCommonMailSender());
+                    } else {
+                        log.error("[tickets] Cannot send ticket update email to anonymous ticket id {} - invalid decrypted email", ticket.getId());
+                    }
+                }
+            } else {
+                // Send message to user
+                if ( ticketOwner.isPersonalDataAccessible() && ticketsConfig.isTicketsEmailUserUpdate() ) {
+                    Locale locale = Locale.forLanguageTag(ticketOwner.getLanguage());
+                    String _subject = privTicketsMessages.messageTicketSource().getMessage("tickets.messages.user.update.subject", argsSub, locale);
+                    String _body = privTicketsMessages.messageTicketSource().getMessage("tickets.messages.user.update.body", argsSub, locale);
+                    ticketOwner.setKeys(commonConfig.getEncryptionKey(), commonConfig.getApplicationKey());
+                    emailTools.send(ticketOwner.getEncEmail(), _body, _subject, commonConfig.getCommonMailSender());
+                    ticketOwner.cleanKeys();
+                }
+            }
+        } else {
+            // Tell the support staff about the new message
+            Locale locale = Locale.forLanguageTag(commonConfig.getCommonLangDefault());
+            if ( !ticketsConfig.getTicketsManagerEmail().isEmpty() ) {
+                if ( body.isCloseTicket() ) {
+                    String _subject = privTicketsMessages.messageTicketSource().getMessage("tickets.messages.admin.close.subject", argsSub, locale);
+                    String _body = privTicketsMessages.messageTicketSource().getMessage("tickets.messages.admin.close.body", argsSub, locale);
+                    emailTools.send(ticketsConfig.getTicketsManagerEmail(), _body, _subject, commonConfig.getCommonMailSender());
+                } else {
+                    String _subject = privTicketsMessages.messageTicketSource().getMessage("tickets.messages.admin.update.subject", argsSub, locale);
+                    String _body = privTicketsMessages.messageTicketSource().getMessage("tickets.messages.admin.update.body", argsSub, locale);
+                    emailTools.send(ticketsConfig.getTicketsManagerEmail(), _body, _subject, commonConfig.getCommonMailSender());
+                }
+            }
+            if ( !ticketsConfig.getTicketsDiscordWebhookUrl().isEmpty() ) {
+                if ( body.isCloseTicket() ) {
+                    String _subject = privTicketsMessages.messageTicketSource().getMessage("tickets.messages.admin.close.subject", argsSub, locale);
+                    String _body = privTicketsMessages.messageTicketSource().getMessage("tickets.messages.admin.close.body", argsSub, locale);
+                    discordTools.send(ticketsConfig.getTicketsDiscordWebhookUrl(), _body, _subject, "");
+                } else {
+                    String _subject = privTicketsMessages.messageTicketSource().getMessage("tickets.messages.admin.update.subject", argsSub, locale);
+                    String _body = privTicketsMessages.messageTicketSource().getMessage("tickets.messages.admin.update.body", argsSub, locale);
+                    discordTools.send(ticketsConfig.getTicketsDiscordWebhookUrl(), _body, _subject, "");
+                }
+            }
+        }
+        return ticket;
     }
 
     /**
@@ -441,6 +663,12 @@ public class PrivTicketsService {
 
 
     // =====================================================================================================
+    // FRONT-END API / Ticket Modification (add message / close )
+    // =====================================================================================================
+
+
+
+    // =====================================================================================================
     // Find Tickets
     // =====================================================================================================
 
@@ -481,6 +709,38 @@ public class PrivTicketsService {
     }
 
 
+    // =====================================================================================================
+    // Get one ticket with messages
+    // =====================================================================================================
+
+    public PrivTicketUserDetailResponseItf getOneUserTicket(
+            String requester,
+            long ticketId,
+            HttpServletRequest request
+    ) throws ITParseException, ITRightException, ITNotFoundException {
+
+        PrivTicket t = privTicketRepository.findById(ticketId).orElseThrow(()->new ITNotFoundException("tickets-ticket-not-found"));
+
+        // verify ticket belongs to requester
+        try {
+            User u = userCommon.getUser(requester); // will throw ITNotFoundException if not valid
+            if ( t.getUserLogin().equals(u.getLogin()) ) {
+                // Get messages
+                List<PrivTicketMessage> messages = privTicketMessageRepository.findByTicketIdOrderByCreationMsAsc(ticketId);
+                // Change the pending flag for user, user get seen the ticket response
+                if ( t.isUserPending() ) {
+                    t.setUserPending(false);
+                    privTicketRepository.save(t);
+                }
+                // Build response
+                return PrivTicketUserDetailResponseItf.initFromTicketandMessages(t, messages);
+            } else {
+                throw new ITRightException("tickets-ticket-access-denied");
+            }
+        } catch (ITNotFoundException e) {
+            throw new ITRightException("tickets-ticket-access-denied");
+        }
+    }
 
     // =====================================================================================================
     // Hard delete ticket & cascade messages
