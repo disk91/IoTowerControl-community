@@ -36,6 +36,10 @@ import org.commonmark.renderer.markdown.MarkdownRenderer;
 import org.commonmark.renderer.text.TextContentRenderer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 
 import com.disk91.tickets.pdb.entities.PrivTicket;
@@ -708,6 +712,77 @@ public class PrivTicketsService {
         return response;
     }
 
+
+    /**
+     * List the tickets called by support, allow access to all the tickets.
+     * When closedAsWell is true, closed tickets are included.
+     * This is just a summary list without messages and content.
+     *
+     * @param requester
+     * @param closedAsWell
+     * @param request
+     * @return
+     */
+    public List<PrivTicketAbstractResponseItf> listSupportTickets(
+            String requester,
+            boolean closedAsWell,
+            int pageSize,
+            int pageNumber,
+            String searchCriteria,
+            HttpServletRequest request
+    ) throws ITParseException, ITRightException {
+
+        // Filter status
+        ArrayList<String> status = new ArrayList<>();
+        status.add(PrivTicketStatus.OPEN.name());
+        status.add(PrivTicketStatus.RESP_PENDING.name());
+        if ( closedAsWell ) {
+            status.add(PrivTicketStatus.CLOSED.name());
+            status.add(PrivTicketStatus.CLOSED_KB.name());
+        }
+
+        // analyze search criteria
+        List<PrivTicket> tickets = null;
+        int count = 0;
+        if ( searchCriteria.isEmpty() ) {
+            // get any tickets by id desc and per page
+            // Validate pagination parameters
+            if (pageNumber < 0 || pageSize <= 0) {
+                throw new ITParseException("tickets-invalid-pagination-params");
+            }
+
+            // Create pageable with sorting by id descending
+            Pageable pageable = PageRequest.of(pageNumber, pageSize, Sort.by(Sort.Direction.DESC, "id"));
+            Page<PrivTicket> resultPage = privTicketRepository.findByStatusIn(status, pageable);
+            count = privTicketRepository.countByStatusIn(status);
+
+            // Extract content from page
+            tickets = resultPage.getContent();
+
+        } else if ( searchCriteria.matches("^[0-9]+$") ) {
+            // search by ticket id only
+            long ticketId = Long.parseLong(searchCriteria);
+            PrivTicket t;
+            try {
+                tickets = new ArrayList<>();
+                t = privTicketRepository.findById(ticketId).orElseThrow(()->new ITNotFoundException("tickets-ticket-not-found"));
+                tickets.add(t);
+                count=1;
+            } catch (ITNotFoundException ignored) {
+            }
+        } else {
+            // search by topic keywords
+            tickets = privTicketRepository.findByTopicContainingIgnoreCaseAndStatusIn(searchCriteria,status);
+            count = privTicketRepository.countByTopicContainingIgnoreCaseAndStatusIn(searchCriteria,status);
+        }
+
+        ArrayList<PrivTicketAbstractResponseItf> response = new ArrayList<>();
+        for ( PrivTicket t : tickets ) {
+            PrivTicketAbstractResponseItf tick = PrivTicketAbstractResponseItf.initFromTicket(t, true, count);
+            response.add(tick);
+        }
+        return response;
+    }
 
     // =====================================================================================================
     // Get one ticket with messages

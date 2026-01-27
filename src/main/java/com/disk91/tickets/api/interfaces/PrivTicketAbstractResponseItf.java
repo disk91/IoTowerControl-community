@@ -64,25 +64,40 @@ public class PrivTicketAbstractResponseItf {
     )
     protected boolean userPending;
 
+    @Schema(
+            description = "Total items count for pagination",
+            example = "10",
+            requiredMode = Schema.RequiredMode.REQUIRED
+    )
+    protected int countItems;
+
+
     // ==========================
     // Constructors
 
     public static PrivTicketAbstractResponseItf initFromTicket(PrivTicket ticket) {
+        return PrivTicketAbstractResponseItf.initFromTicket(ticket, false,0);
+    }
+
+    public static PrivTicketAbstractResponseItf initFromTicket(PrivTicket ticket, boolean forAdmin, int totalCount) {
         PrivTicketAbstractResponseItf t = new PrivTicketAbstractResponseItf();
         t.setId(ticket.getId());
         t.setTopic(ticket.getTopic());
         t.setCreationMs(ticket.getCreationMs());
-        switch (ticket.getStatus()) {
-            case OPEN:
-            case RESP_PENDING:
-                t.setStatus("OPEN");
-                break;
-            case CLOSED:
-            case CLOSED_KB:
-                t.setStatus("CLOSED");
-                break;
-        }
+        if ( !forAdmin ) {
+            switch (ticket.getStatus()) {
+                case OPEN:
+                case RESP_PENDING:
+                    t.setStatus("OPEN");
+                    break;
+                case CLOSED:
+                case CLOSED_KB:
+                    t.setStatus("CLOSED");
+                    break;
+            }
+        } else t.setStatus(ticket.getStatus().name());
         t.setUserPending(ticket.isUserPending());
+        t.setCountItems(totalCount);
         return t;
     }
 
@@ -127,5 +142,13 @@ public class PrivTicketAbstractResponseItf {
 
     public void setUserPending(boolean userPending) {
         this.userPending = userPending;
+    }
+
+    public int getCountItems() {
+        return countItems;
+    }
+
+    public void setCountItems(int countItems) {
+        this.countItems = countItems;
     }
 }

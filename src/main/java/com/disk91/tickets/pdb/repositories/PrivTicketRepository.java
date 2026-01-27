@@ -18,22 +18,41 @@
 package com.disk91.tickets.pdb.repositories;
 
 import com.disk91.tickets.pdb.entities.PrivTicket;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.CrudRepository;
+import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import java.util.List;
-import java.util.UUID;
 
 @Repository
 public interface PrivTicketRepository extends CrudRepository<PrivTicket, Long> {
 
-   /**
-         * Find all private tickets for a given user login and matching any of the provided statuses.
-         * @param userLogin - the login of the user owning the tickets
-         * @param statuses - list of statuses to filter (IN clause)
-         * @return list of matching PrivTicket
-         */
+       /**
+        * Find all private tickets for a given user login and matching any of the provided statuses.
+        * @param userLogin - the login of the user owning the tickets
+        * @param statuses - list of statuses to filter (IN clause)
+        * @return list of matching PrivTicket
+        */
        List<PrivTicket> findByUserLoginAndStatusInOrderByIdDesc(String userLogin, List<String> statuses);
 
+       /**
+        * Find paginated private tickets for a given user login and matching any of the provided statuses, sorted by id desc.
+        * @param statuses - list of statuses to filter (IN clause)
+        * @param pageable - pagination and sorting parameters
+        * @return page of matching PrivTicket
+        */
+       Page<PrivTicket> findByStatusIn(List<String> statuses, Pageable pageable);
+       int countByStatusIn(@Param("statuses") List<String> statuses);
 
+       /**
+        * Find paginated private tickets where topic contains the keyword (case insensitive) and status matches any of the provided statuses.
+        * @param keyword - keyword to search in topic (case insensitive)
+        * @param statuses - list of statuses to filter (IN clause)
+        * @return page of matching PrivTicket
+        */
+       List<PrivTicket> findByTopicContainingIgnoreCaseAndStatusIn(String keyword, List<String> statuses);
+       int countByTopicContainingIgnoreCaseAndStatusIn(String keyword, List<String> statuses);
 }
