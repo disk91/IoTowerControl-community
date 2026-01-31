@@ -67,7 +67,7 @@ public class PrivTicketCreationBody {
             example = "free text",
             requiredMode = Schema.RequiredMode.NOT_REQUIRED
     )
-    protected String techContext;
+    protected String techContext = "";
 
     @Schema(
             description = "Confirmation code to validate ticket creation for public users",
@@ -75,6 +75,27 @@ public class PrivTicketCreationBody {
             requiredMode = Schema.RequiredMode.NOT_REQUIRED
     )
     protected String confirmationCode;
+
+    @Schema(
+            description = "True when ticket can be used to enrich FAQ / Knowledge base. Reserved to support managers.",
+            example = "false",
+            requiredMode = Schema.RequiredMode.NOT_REQUIRED
+    )
+    protected boolean faqEligible = false;
+
+    @Schema(
+            description = "True when ticket can be made public in FAQ / Knowledge base. Reserved to support managers.",
+            example = "false",
+            requiredMode = Schema.RequiredMode.NOT_REQUIRED
+    )
+    protected boolean faqPublic = false;
+
+    @Schema(
+            description = "Optional LLM context information to help LLM to better understand the ticket and provide better answers to users.",
+            example = "free text",
+            requiredMode = Schema.RequiredMode.NOT_REQUIRED
+    )
+    protected String llmContent = "";
 
 
     // ==========================
@@ -131,5 +152,29 @@ public class PrivTicketCreationBody {
 
     public void setConfirmationCode(String confirmationCode) {
         this.confirmationCode = confirmationCode;
+    }
+
+    public boolean isFaqEligible() {
+        return faqEligible;
+    }
+
+    public void setFaqEligible(boolean faqEligible) {
+        this.faqEligible = faqEligible;
+    }
+
+    public boolean isFaqPublic() {
+        return faqPublic;
+    }
+
+    public void setFaqPublic(boolean faqPublic) {
+        this.faqPublic = faqPublic;
+    }
+
+    public String getLlmContent() {
+        return llmContent;
+    }
+
+    public void setLlmContent(String llmContent) {
+        this.llmContent = llmContent;
     }
 }

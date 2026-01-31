@@ -252,6 +252,10 @@ public class PrivTicketsService {
         _tick.setPriority(PrivTicketPriority.LOW);
         _tick.setAssignedTo(null);
         _tick.setDirectAccessToken(RandomString.getUUIDString());
+        _tick.setFaqEligible(false);
+        _tick.setFaqPublic(false);
+        _tick.setAdminPending(true);
+        _tick.setUserPending(false);
 
         if ( body.getContext() != null && ! body.getContext().isEmpty() ) {
             for (CustomField cf : body.getContext()) {
@@ -264,6 +268,7 @@ public class PrivTicketsService {
 
         // Case of anonymous requester
         // Security verification comes earlier
+        boolean reportCreation = true;
         if ( requester == null ) {
             // Anonymous ticket creation (contact form)
 
@@ -305,6 +310,19 @@ public class PrivTicketsService {
                     _tick.setDirectAccessTokenExpiryMs(0);
                 }
                 _tick.setUserLogin(u.getLogin());
+                if ( u.isInRole(UsersRolesCache.StandardRoles.ROLE_SUPPORT_MANAGER) ) {
+                    _tick.setUserPending(false);
+                    _tick.setLlmDescription(body.getLlmContent());
+                    _tick.setFaqEligible(body.isFaqEligible());
+                    _tick.setFaqPublic(body.isFaqPublic());
+                    if ( _tick.isFaqEligible() ) {
+                        // FAQ ticket created by support staff - close with KB status set by default
+                        _tick.setStatus(PrivTicketStatus.CLOSED_KB);
+                        _tick.setClosedMs(Now.NowUtcMs());
+                        _tick.setAdminPending(false);
+                    }
+                    reportCreation = false; // no need to report to support staff
+                }
             } catch (ITNotFoundException e) {
                 throw new ITRightException("tickets-creation-user-not-found");
             }
@@ -315,7 +333,7 @@ public class PrivTicketsService {
         this.fakeTicketId = saved.getId()+1;
 
         // Inform ticket manager about this new ticket
-        if ( !ticketsConfig.getTicketsManagerEmail().isEmpty() ) {
+        if ( reportCreation && !ticketsConfig.getTicketsManagerEmail().isEmpty() ) {
             Locale locale = Locale.forLanguageTag(commonConfig.getCommonLangDefault());
             Object[] argsSub = { commonConfig.getCommonServiceName() };
             String _subject = privTicketsMessages.messageTicketSource().getMessage("tickets.messages.creation.subject", argsSub, locale);
@@ -323,7 +341,7 @@ public class PrivTicketsService {
             String _body = privTicketsMessages.messageTicketSource().getMessage("tickets.messages.creation.body", argsBody, locale);
             emailTools.send(ticketsConfig.getTicketsManagerEmail(), _body, _subject, commonConfig.getCommonMailSender());
         }
-        if ( !ticketsConfig.getTicketsDiscordWebhookUrl().isEmpty() ) {
+        if ( reportCreation && !ticketsConfig.getTicketsDiscordWebhookUrl().isEmpty() ) {
             Locale locale = Locale.forLanguageTag(commonConfig.getCommonLangDefault());
             Object[] argsSub = { commonConfig.getCommonServiceName() };
             String _subject = privTicketsMessages.messageTicketSource().getMessage("tickets.messages.creation.subject", argsSub, locale);

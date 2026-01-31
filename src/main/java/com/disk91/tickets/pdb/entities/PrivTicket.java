@@ -109,6 +109,15 @@ public class PrivTicket {
     @Column(name = "admin_pending", columnDefinition = "boolean default false", nullable = false)
     protected boolean adminPending = false;
 
+    // true when ticket can be used to enrich FAQ / Knowledge base
+    @Column(name = "faq_eligible", columnDefinition = "boolean default false", nullable = false)
+    protected boolean faqEligible = false;
+
+    // true when ticket can be made public in FAQ / Knowledge base
+    @Column(name = "faq_public", columnDefinition = "boolean default false", nullable = false)
+    protected boolean faqPublic = false;
+
+
     // ================================================================================================================
 
 
@@ -242,5 +251,21 @@ public class PrivTicket {
 
     public void setAdminPending(boolean adminPending) {
         this.adminPending = adminPending;
+    }
+
+    public boolean isFaqEligible() {
+        return faqEligible;
+    }
+
+    public void setFaqEligible(boolean faqEligible) {
+        this.faqEligible = faqEligible;
+    }
+
+    public boolean isFaqPublic() {
+        return faqPublic;
+    }
+
+    public void setFaqPublic(boolean faqPublic) {
+        this.faqPublic = faqPublic;
     }
 }
