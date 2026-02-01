@@ -814,14 +814,16 @@ public class PrivTicketsService {
 
         PrivTicket t = privTicketRepository.findById(ticketId).orElseThrow(()->new ITNotFoundException("tickets-ticket-not-found"));
 
-        // verify ticket belongs to requester
+        // verify ticket belongs to requester or requester is support manager
         try {
             User u = userCommon.getUser(requester); // will throw ITNotFoundException if not valid
-            if ( t.getUserLogin().equals(u.getLogin()) ) {
+            boolean isOwner = t.getUserLogin().equals(u.getLogin());
+            boolean isAdmin = u.isInRole(UsersRolesCache.StandardRoles.ROLE_SUPPORT_MANAGER);
+            if ( isOwner || isAdmin  ) {
                 // Get messages
                 List<PrivTicketMessage> messages = privTicketMessageRepository.findByTicketIdOrderByCreationMsAsc(ticketId);
                 // Change the pending flag for user, user get seen the ticket response
-                if ( t.isUserPending() ) {
+                if ( isOwner && t.isUserPending() ) {
                     t.setUserPending(false);
                     privTicketRepository.save(t);
                 }

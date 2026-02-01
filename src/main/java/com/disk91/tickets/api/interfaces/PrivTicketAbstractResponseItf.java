@@ -65,6 +65,14 @@ public class PrivTicketAbstractResponseItf {
     protected boolean userPending;
 
     @Schema(
+            description = "A response of User has been posted and is waiting for admin feedback",
+            example = "true",
+            requiredMode = Schema.RequiredMode.REQUIRED
+    )
+    protected boolean adminPending;
+
+
+    @Schema(
             description = "Total items count for pagination",
             example = "10",
             requiredMode = Schema.RequiredMode.REQUIRED
@@ -97,6 +105,7 @@ public class PrivTicketAbstractResponseItf {
             }
         } else t.setStatus(ticket.getStatus().name());
         t.setUserPending(ticket.isUserPending());
+        t.setAdminPending(ticket.isAdminPending());
         t.setCountItems(totalCount);
         return t;
     }
@@ -150,5 +159,13 @@ public class PrivTicketAbstractResponseItf {
 
     public void setCountItems(int countItems) {
         this.countItems = countItems;
+    }
+
+    public boolean isAdminPending() {
+        return adminPending;
+    }
+
+    public void setAdminPending(boolean adminPending) {
+        this.adminPending = adminPending;
     }
 }
