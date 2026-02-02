@@ -45,7 +45,7 @@ public class CrossUserWrapperService {
      * response for the CE version.
      */
     @PostConstruct
-    private void initLogService() {
+    private void initUserCrossWrapperService() {
         log.info("[users] Init CrossWrapper Service");
         if ( commonConfig.isCommonNceEnable() ) {
             try {
