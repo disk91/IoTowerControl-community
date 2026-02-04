@@ -187,6 +187,43 @@ public class PrivTicketsTestsService {
             throw new ITParseException("[ticket] failed in anonymous ticket from public function");
         }
 
+        commonTestsService.info("[tickets] check encryption methods");
+        String plain = "this is a plain test with ~~personal data~~ to be hide";
+        String encrypted = privTicketsService.encryptTicketContentPersonalData(plain);
+        commonTestsService.info("[ticket] encrypted content: {}",encrypted);
+        String decrypted = privTicketsService.decryptTicketContentPersonalData(encrypted);
+        commonTestsService.info("[ticket] decrypted content: {}",decrypted);
+        if ( encrypted.contains("personal") ) {
+            commonTestsService.error("[ticket] encryption method is not hiding personal data");
+            throw new ITParseException("[ticket] encryption method is not hiding personal data");
+        }
+        if ( decrypted.compareTo(plain) != 0 ) {
+            commonTestsService.error("[ticket] decrypted content is different from the plain one");
+            throw new ITParseException("[ticket] decrypted content is different from the plain one");
+        } else {
+            commonTestsService.success("[ticket] encryption/decryption methods are working fine");
+        }
+        String obfuscated = privTicketsService.obfuscateTicketContentPersonalData(plain);
+        commonTestsService.info("[ticket] plain obfuscated content: {}",obfuscated);
+        if ( obfuscated.compareTo(plain) != 0 ) {
+            commonTestsService.error("[ticket] plain obfuscated content is different from the plain one");
+            throw new ITParseException("[ticket] plain obfuscated content is different from the plain one");
+        } else {
+            commonTestsService.success("[ticket] plain obfuscated method is working fine");
+        }
+        obfuscated = privTicketsService.obfuscateTicketContentPersonalData(encrypted);
+        commonTestsService.info("[ticket] encrypted obfuscated content: {}",obfuscated);
+        if ( obfuscated.compareTo(plain) == 0 ) {
+            commonTestsService.error("[ticket] encrypted / obfuscated content is equal");
+            throw new ITParseException("[ticket] encrypted / obfuscated content is equal");
+        } else {
+            if ( !obfuscated.contains("*************") ) {
+                commonTestsService.error("[ticket] obfuscated content is not properly obfuscated");
+                throw new ITParseException("[ticket] obfuscated content is not properly obfuscated");
+            }
+            commonTestsService.success("[ticket] obfuscated method is working fine");
+        }
+
     }
 
     protected void addTicketWithId(long id) throws ITNotFoundException {

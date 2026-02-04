@@ -115,63 +115,17 @@ public class PrivTicketsSupportApi {
 
 
     /**
-     * Get one ticket detail, the ticket must be owned by the user, this is enduser ticket view
+     * Ticket modification by support manager
      *
-     * This endpoint returns the information related to a single ticker with exchange history
-     * Only the public information are returned, internal notes are not provided here.
+     * This endpoint allows a support manager to modify the content of a ticket that was created.
+     * It can be used for a quick change or for a more in-depth modification in a general edit.
      *
      */
     @Operation(
-            summary = "Single ticket user details",
-            description = "This endpoint allows to get detail on a ticket created by the user. " +
-                    "The ticket details include the exchange history. Only public information are returned, internal notes are not provided here. " +
-                    "No need to be a ROLE_SUPPORT_USER so users can access their own,old, tickets.",
-            responses = {
-                    @ApiResponse(responseCode = "200", description = "Ticket details", content = @Content(schema = @Schema(implementation = PrivTicketUserDetailResponseItf.class))),
-                    @ApiResponse(responseCode = "400", description = "Parse Error", content = @Content(schema = @Schema(implementation = ActionResult.class))),
-                    @ApiResponse(responseCode = "403", description = "Forbidden", content = @Content(schema = @Schema(implementation = ActionResult.class)))
-            }
-    )
-    @RequestMapping(
-            value = "/{ticketId}/",
-            produces = "application/json",
-            method = RequestMethod.GET
-    )
-    @PreAuthorize("hasRole('ROLE_LOGIN_COMPLETE')")
-    // ----------------------------------------------------------------------
-    public ResponseEntity<?> getTicketDetails(
-            HttpServletRequest request,
-            @Parameter(required = true, name = "ticketId", description = "Id of the ticket to get details for")
-            @PathVariable("ticketId") long ticketId
-    ) {
-        try {
-            String requester = request.getUserPrincipal().getName();
-                PrivTicketUserDetailResponseItf ticket = ticketsService.getOneUserTicket(
-                    requester,
-                    ticketId,
-                    request
-            );
-            return new ResponseEntity<>(ticket, HttpStatus.OK);
-        } catch (ITParseException | ITNotFoundException e) {
-            return new ResponseEntity<>(ActionResult.BADREQUEST(e.getMessage()), HttpStatus.BAD_REQUEST);
-        } catch (ITRightException e) {
-            return new ResponseEntity<>(ActionResult.FORBIDDEN(e.getMessage()), HttpStatus.FORBIDDEN);
-        }
-    }
-
-    /**
-     * Add a message to an existing ticket owned by the user
-     *
-     * This endpoint allows a logged user with the right to update a tickets to add a new response.
-     * The message content must be Markdown. Basic validation is performed at the API layer to reject
-     * empty content or HTML/script tags embedded in the content.
-     * It is also possible to close the ticket that way.
-     */
-    @Operation(
-            summary = "Add response to a ticket & close.",
-            description = "This allows a connected user with the role ROLE_SUPPORT_USER to update a ticket adding a message. " +
-                    "This message contains Markdown content and will be validated or rejected based on basic validation rules. " +
-                    "Message addition will continue the ticket processing workflow it's also the way to close the ticket.",
+            summary = "Ticket modification by support manager.",
+            description = "This endpoint allows a support manager to modify the content of a ticket that was created. " +
+                    "It can be used for a quick change or for a more in-depth modification in a general edit. User needs to be " +
+                    "logged with ROLE_SUPPORT_USER to access this endpoint.",
             responses = {
                     @ApiResponse(responseCode = "200", description = "Ticket updated", content = @Content(schema = @Schema(implementation = ActionResult.class))),
                     @ApiResponse(responseCode = "400", description = "Parse Error", content = @Content(schema = @Schema(implementation = ActionResult.class))),
@@ -183,16 +137,16 @@ public class PrivTicketsSupportApi {
             produces = "application/json",
             method = RequestMethod.PUT
     )
-    @PreAuthorize("hasRole('ROLE_LOGIN_COMPLETE') and hasRole('ROLE_SUPPORT_USER')")
+    @PreAuthorize("hasRole('ROLE_LOGIN_COMPLETE') and hasRole('ROLE_SUPPORT_MANAGER')")
     // ----------------------------------------------------------------------
     public ResponseEntity<?> putUpdateTicket(
             HttpServletRequest request,
-            @RequestBody(required = true) PrivTicketUserMessageBody body
+            @RequestBody(required = true) PrivTicketUpdateBody body
     ) {
         try {
             String requester = request.getUserPrincipal().getName();
             // Delegate creation to the service
-            ticketsService.addMessageOrClose(requester, body, request);
+            ticketsService.managerUpdateTicket(requester, body, request);
             return new ResponseEntity<>(ActionResult.OK("ticket-ticket-updated"), HttpStatus.CREATED);
         } catch (ITParseException e) {
             return new ResponseEntity<>(ActionResult.BADREQUEST(e.getMessage()), HttpStatus.BAD_REQUEST);
@@ -200,9 +154,5 @@ public class PrivTicketsSupportApi {
             return new ResponseEntity<>(ActionResult.FORBIDDEN(e.getMessage()), HttpStatus.FORBIDDEN);
         }
     }
-
-
-
-
 
 }

@@ -17,9 +17,12 @@
  */
 package com.disk91.tickets.services;
 
+import com.disk91.audit.integration.AuditIntegration;
 import com.disk91.common.config.CommonConfig;
+import com.disk91.common.config.ModuleCatalog;
 import com.disk91.common.tools.*;
 import com.disk91.tickets.api.interfaces.*;
+import com.disk91.tickets.config.ActionCatalog;
 import com.disk91.tickets.config.PrivTicketsMessages;
 import com.disk91.tickets.config.TicketsConfig;
 import com.disk91.tickets.pdb.entities.PrivTicketMessage;
@@ -53,6 +56,8 @@ import jakarta.servlet.http.HttpServletRequest;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 @Service
 public class PrivTicketsService {
@@ -70,6 +75,7 @@ public class PrivTicketsService {
     protected final EmailTools emailTools;
     protected final DiscordTools discordTools;
     protected final PrivTicketsMessages privTicketsMessages;
+    protected final AuditIntegration auditIntegration;
 
     // when we want to return to anonymous user a fake ticket id let's have a system to make it real a bit...
     protected long fakeTicketId = 625;
@@ -82,7 +88,8 @@ public class PrivTicketsService {
             TicketsConfig _ticketsConfig,
             EmailTools _emailTools,
             DiscordTools _discordTools,
-            PrivTicketsMessages _privTicketsMessages
+            PrivTicketsMessages _privTicketsMessages,
+            AuditIntegration _auditIntegration
     ) {
         this.userCommon = _userCommon;
         this.commonConfig = _commonConfig;
@@ -92,6 +99,7 @@ public class PrivTicketsService {
         this.emailTools = _emailTools;
         this.discordTools = _discordTools;
         this.privTicketsMessages = _privTicketsMessages;
+        this.auditIntegration = _auditIntegration;
     }
 
 
@@ -238,11 +246,11 @@ public class PrivTicketsService {
 
         // To post in email later
         TextContentRenderer text = TextContentRenderer.builder().build();
-        String topicText = text.render(_topic).trim();
+        String topicText = this.obfuscateTicketContentPersonalData(this.encryptTicketContentPersonalData(text.render(_topic).trim()));
 
         PrivTicket _tick = new PrivTicket();
-        _tick.setTopic(topic);
-        _tick.setContent(content);
+        _tick.setTopic(this.encryptTicketContentPersonalData(topic));
+        _tick.setContent(this.encryptTicketContentPersonalData(content));
         _tick.setTechContext(body.getTechContext());
         _tick.setCreationMs(Now.NowUtcMs());
         _tick.setClosedMs(0);
@@ -474,6 +482,7 @@ public class PrivTicketsService {
         String content = renderer.render(_content).trim();
         TextContentRenderer text = TextContentRenderer.builder().build();
         String contentText = text.render(_content).trim(); // to send by email later
+        contentText = this.obfuscateTicketContentPersonalData(this.encryptTicketContentPersonalData(contentText));
 
         // ---------------------------------------------------------
         // Create the new Message
@@ -486,7 +495,7 @@ public class PrivTicketsService {
             message.setResponderLogin(requester);
         }
         message.setCreationMs(Now.NowUtcMs());
-        message.setContent(content);
+        message.setContent(this.encryptTicketContentPersonalData(content));
         message.setLlmDescription("");
         if ( isAdmin && body.getAdminContent() != null && ! body.getAdminContent().isEmpty() ) {
             message.setLlmDescription(body.getAdminContent());
@@ -688,6 +697,193 @@ public class PrivTicketsService {
     // FRONT-END API / Ticket Modification (add message / close )
     // =====================================================================================================
 
+    /**
+     * Encrypt a ticket content personal data:
+     * A string is given to the function and all occurrences of ~~ xxx ~~ are encrypted using the standard
+     * encryption method with common encryption key and ticket service IV. The encrypted payload is written
+     * in between ~~ ~~ markers with a header enc_charnum_encrypted. so for ~~lorem ipsum~~ we will have
+     * ~~enc_11_abcd1234...~~ charnum is the number of char of the plain payload.
+     *
+     * EncryptionHelper.encrypt(
+     *                         subStrings,
+     *                         ticketsConfig.getTicketsAnonymousEncryptionIv(),
+     *                         commonConfig.getEncryptionKey()
+     *                 ));
+     */
+     public String encryptTicketContentPersonalData(String content) throws ITParseException {
+         String patternString = "~~(.*?)~~";
+         Pattern pattern = Pattern.compile(patternString);
+         Matcher matcher = pattern.matcher(content);
+         StringBuffer sb = new StringBuffer();
+         while (matcher.find()) {
+             String subString = matcher.group(1);
+             String encrypted = EncryptionHelper.encrypt(
+                     subString,
+                     ticketsConfig.getTicketsAnonymousEncryptionIv(),
+                     commonConfig.getEncryptionKey()
+             );
+             String replacement = "~~enc_" + subString.length() + "_" + encrypted + "~~";
+             matcher.appendReplacement(sb, replacement);
+         }
+         matcher.appendTail(sb);
+         return sb.toString();
+     }
+
+    /**
+     * Decrypt a ticket content personal data:
+     * A string is given to the function and all occurrences of ~~enc_charnum_encrypted~~ are decrypted using the standard
+     * decryption method with common encryption key and ticket service IV. The decrypted payload is written
+     * in between ~~ ~~ markers so for ~~enc_11_abcd1234...~~ we will have ~~lorem ipsum~~ charnum is the number of char of the plain payload.
+     */
+    public String decryptTicketContentPersonalData(String content) throws ITParseException {
+        String patternString = "~~enc_(\\d+)_(.*?)~~";
+        Pattern pattern = Pattern.compile(patternString);
+        Matcher matcher = pattern.matcher(content);
+        StringBuffer sb = new StringBuffer();
+        while (matcher.find()) {
+            String charNumStr = matcher.group(1);
+            String encrypted = matcher.group(2);
+            String decrypted = EncryptionHelper.decrypt(
+                    encrypted,
+                    ticketsConfig.getTicketsAnonymousEncryptionIv(),
+                    commonConfig.getEncryptionKey()
+            );
+            String replacement = "~~" + decrypted + "~~";
+            matcher.appendReplacement(sb, replacement);
+        }
+        matcher.appendTail(sb);
+        return sb.toString();
+    }
+
+    /**
+     * Get obfuscated ticket content to display to the end user without personal data but **** instead
+     * when we have ~~enc_charnum_encrypted~~ we replace by ~~**********~~ with charnum same number of *
+     * if the chain does not match "enc_" keep it unchanged
+     */
+    public String obfuscateTicketContentPersonalData(String content) throws ITParseException {
+        String patternString = "~~enc_(\\d+)_(.*?)~~";
+        Pattern pattern = Pattern.compile(patternString);
+        Matcher matcher = pattern.matcher(content);
+        StringBuffer sb = new StringBuffer();
+        while (matcher.find()) {
+            String charNumStr = matcher.group(1);
+            int charNum = Integer.parseInt(charNumStr);
+            StringBuilder stars = new StringBuilder();
+            for (int i = 0; i < charNum; i++) {
+                stars.append("*");
+            }
+            String replacement = "~~" + stars.toString() + "~~";
+            matcher.appendReplacement(sb, replacement);
+        }
+        matcher.appendTail(sb);
+        return sb.toString();
+    }
+
+
+    /**
+     * The support manager is allowed to modify an existing ticket created by any user. A trace of modifications is kept.
+     * in the audit system (but modification are not traced).
+     * There are quick modification concerning topic & content and full that can touch all the fields.
+     *
+     * The role ROLE_SUPPORT_MANAGER is required to call this function and verified upstream.
+     *
+     * @param requester
+     * @param body
+     * @param request
+     * @throws ITParseException
+     * @throws ITRightException
+     */
+    public void managerUpdateTicket(
+            String requester,
+            PrivTicketUpdateBody body,
+            HttpServletRequest request
+    ) throws ITParseException, ITRightException, ITNotFoundException {
+
+        // Validate inputs are present and of expected type
+        if ( body == null ) {
+            log.warn("[tickets] Ticket update called with null body by {}", requester);
+            throw new ITParseException("ticket-update-body-empty");
+        }
+
+        // Get the ticket - throw ITNotFoundException if not found
+        PrivTicket ticket = this.getTicketById(body.getId());
+
+        String encTopic = (body.getTopic() != null)?this.encryptTicketContentPersonalData(body.getTopic()):"";
+        String encContent = (body.getContent() != null)?this.encryptTicketContentPersonalData(body.getContent()):"";
+
+        // Update fields if present
+        boolean changed = false;
+        if ( !encTopic.isEmpty() && !encTopic.equals(ticket.getTopic()) ) {
+            ticket.setTopic(encTopic);
+            changed = true;
+        }
+
+        if ( !encContent.isEmpty() && !encContent.equals(ticket.getContent()) ) {
+            ticket.setContent(encContent);
+            changed = true;
+        }
+
+        if ( body.isQuickUpdate() ) {
+            // quick update only topic & content
+            if ( changed ) {
+                privTicketRepository.save(ticket);
+
+                // add a trace of this action in the Audit Log
+                auditIntegration.auditLog(
+                    ModuleCatalog.Modules.TICKETS,
+                    ActionCatalog.getActionName(ActionCatalog.Actions.TICKET_QUICK_UPDATE),
+                    requester,
+                    "Support manager update ticket id #{0}",
+                    new String[]{""+body.getId()}
+                );
+            }
+            return;
+        }
+
+        // Update the rest of the ticket when full update
+        String encContext = (body.getTechContext() != null)?this.encryptTicketContentPersonalData(body.getTechContext()):"";
+        if ( !encContext.isEmpty() && !encContext.equals(ticket.getTechContext()) ) {
+            ticket.setTechContext(encContext);
+            changed = true;
+        }
+        if ( body.getLlmDescription() != null && !body.getLlmDescription().isEmpty() && !body.getLlmDescription().equals(ticket.getLlmDescription()) ) {
+            ticket.setLlmDescription(body.getLlmDescription());
+            changed = true;
+        }
+        if ( body.getPriority() != null && body.getPriority() != ticket.getPriority() ) {
+            ticket.setPriority(body.getPriority());
+            changed = true;
+        }
+        if (   (body.getAssignedTo() == null && ticket.getAssignedTo() != null )
+            || (body.getAssignedTo() != null && ticket.getAssignedTo() == null )
+            || (body.getAssignedTo() != null && !body.getAssignedTo().equals(ticket.getAssignedTo()) )
+        ){
+            ticket.setAssignedTo(body.getAssignedTo());
+            changed = true;
+        }
+
+        if ( body.isFaqEligible() != ticket.isFaqEligible() ) {
+            ticket.setFaqEligible(body.isFaqEligible());
+            changed = true;
+        }
+        if ( body.isFaqPublic() != ticket.isFaqPublic() ) {
+            ticket.setFaqPublic(body.isFaqPublic());
+            changed = true;
+        }
+        if ( changed ) {
+            privTicketRepository.save(ticket);
+
+            // Add a trace of this action in the Audit Log
+            auditIntegration.auditLog(
+                    ModuleCatalog.Modules.TICKETS,
+                    ActionCatalog.getActionName(ActionCatalog.Actions.TICKET_UPDATE),
+                    requester,
+                    "Support manager update ticket id #{0}",
+                    new String[]{""+body.getId()}
+            );
+        }
+    }
+
 
 
     // =====================================================================================================
@@ -724,6 +920,8 @@ public class PrivTicketsService {
 
         ArrayList<PrivTicketAbstractResponseItf> response = new ArrayList<>();
         for ( PrivTicket t : tickets ) {
+            t.setTopic(this.obfuscateTicketContentPersonalData(t.getTopic()));
+            t.setContent(this.obfuscateTicketContentPersonalData(t.getContent()));
             PrivTicketAbstractResponseItf tick = PrivTicketAbstractResponseItf.initFromTicket(t);
             response.add(tick);
         }
@@ -796,6 +994,9 @@ public class PrivTicketsService {
 
         ArrayList<PrivTicketAbstractResponseItf> response = new ArrayList<>();
         for ( PrivTicket t : tickets ) {
+            // Admin sees the personal data plain
+            t.setTopic(this.decryptTicketContentPersonalData(t.getTopic()));
+            t.setContent(this.decryptTicketContentPersonalData(t.getContent()));
             PrivTicketAbstractResponseItf tick = PrivTicketAbstractResponseItf.initFromTicket(t, true, count);
             response.add(tick);
         }
@@ -828,6 +1029,15 @@ public class PrivTicketsService {
                     privTicketRepository.save(t);
                 }
                 // Build response
+                if ( isAdmin ) {
+                    // admin get plain text
+                    t.setTopic(this.decryptTicketContentPersonalData(t.getTopic()));
+                    t.setContent(this.decryptTicketContentPersonalData(t.getContent()));
+                } else {
+                    // user get obfuscated text
+                    t.setTopic(this.obfuscateTicketContentPersonalData(t.getTopic()));
+                    t.setContent(this.obfuscateTicketContentPersonalData(t.getContent()));
+                }
                 return PrivTicketUserDetailResponseItf.initFromTicketandMessages(t, messages);
             } else {
                 throw new ITRightException("tickets-ticket-access-denied");
