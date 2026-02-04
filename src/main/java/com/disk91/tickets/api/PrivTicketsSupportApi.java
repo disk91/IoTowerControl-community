@@ -145,9 +145,49 @@ public class PrivTicketsSupportApi {
     ) {
         try {
             String requester = request.getUserPrincipal().getName();
-            // Delegate creation to the service
             ticketsService.managerUpdateTicket(requester, body, request);
-            return new ResponseEntity<>(ActionResult.OK("ticket-ticket-updated"), HttpStatus.CREATED);
+            return new ResponseEntity<>(ActionResult.OK("ticket-ticket-updated"), HttpStatus.OK);
+        } catch (ITParseException e) {
+            return new ResponseEntity<>(ActionResult.BADREQUEST(e.getMessage()), HttpStatus.BAD_REQUEST);
+        } catch (ITRightException | ITNotFoundException e) {
+            return new ResponseEntity<>(ActionResult.FORBIDDEN(e.getMessage()), HttpStatus.FORBIDDEN);
+        }
+    }
+
+
+    /**
+     * Ticket Message modification by support manager
+     *
+     * This endpoint allows a support manager to modify the content of a ticket message that was created.
+     * It can be used for a quick change or for a more in-depth modification in a general edit.
+     *
+     */
+    @Operation(
+            summary = "Ticket Message modification by support manager.",
+            description = "This endpoint allows a support manager to modify the content of a ticket message that was created. " +
+                    "It can be used for a quick change or for a more in-depth modification in a general edit. User needs to be " +
+                    "logged with ROLE_SUPPORT_USER to access this endpoint.",
+            responses = {
+                    @ApiResponse(responseCode = "200", description = "Ticket Message updated", content = @Content(schema = @Schema(implementation = ActionResult.class))),
+                    @ApiResponse(responseCode = "400", description = "Parse Error", content = @Content(schema = @Schema(implementation = ActionResult.class))),
+                    @ApiResponse(responseCode = "403", description = "Forbidden", content = @Content(schema = @Schema(implementation = ActionResult.class)))
+            }
+    )
+    @RequestMapping(
+            value = "/message",
+            produces = "application/json",
+            method = RequestMethod.PUT
+    )
+    @PreAuthorize("hasRole('ROLE_LOGIN_COMPLETE') and hasRole('ROLE_SUPPORT_MANAGER')")
+    // ----------------------------------------------------------------------
+    public ResponseEntity<?> putUpdateTicketMessage(
+            HttpServletRequest request,
+            @RequestBody(required = true) PrivTicketUpdateMessageBody body
+    ) {
+        try {
+            String requester = request.getUserPrincipal().getName();
+            ticketsService.managerUpdateTicketMessage(requester, body, request);
+            return new ResponseEntity<>(ActionResult.OK("ticket-ticket-updated"), HttpStatus.OK);
         } catch (ITParseException e) {
             return new ResponseEntity<>(ActionResult.BADREQUEST(e.getMessage()), HttpStatus.BAD_REQUEST);
         } catch (ITRightException | ITNotFoundException e) {

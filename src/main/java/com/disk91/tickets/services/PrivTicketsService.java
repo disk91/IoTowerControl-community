@@ -886,6 +886,75 @@ public class PrivTicketsService {
 
 
 
+    /**
+     * The support manager is allowed to modify an existing message in a ticket created by any user. A trace of modifications is kept.
+     * in the audit system (but modification are not traced).
+     * There are quick modification concerning content and full that can touch all the fields.
+     *
+     * The role ROLE_SUPPORT_MANAGER is required to call this function and verified upstream.
+     *
+     * @param requester
+     * @param body
+     * @param request
+     * @throws ITParseException
+     * @throws ITRightException
+     */
+    public void managerUpdateTicketMessage(
+            String requester,
+            PrivTicketUpdateMessageBody body,
+            HttpServletRequest request
+    ) throws ITParseException, ITRightException, ITNotFoundException {
+
+        // Validate inputs are present and of expected type
+        if ( body == null ) {
+            log.warn("[tickets] Ticket update called with null body by {}", requester);
+            throw new ITParseException("ticket-update-body-empty");
+        }
+
+        // Get the ticket - throw ITNotFoundException if not found
+        PrivTicket ticket = this.getTicketById(body.getId());
+
+        // Get the message - throw ITNotFoundException if not found
+        PrivTicketMessage message = privTicketMessageRepository.findById(body.getMessageId()).orElseThrow(()->new ITNotFoundException("tickets-ticket-message-not-found"));
+
+        // Check coherence between ticket and message
+        if ( message.getTicketId() != ticket.getId() ) {
+            log.warn("[tickets] Ticket message {} does not belong to ticket {} - update denied for {}", body.getMessageId(), body.getId(), requester);
+            throw new ITRightException("tickets-ticket-message-update-denied");
+        }
+
+        // Ticket & Message are valid - proceed to update
+        boolean changed = false;
+        String encContent = (body.getContent() != null)?this.encryptTicketContentPersonalData(body.getContent()):"";
+
+        if ( !encContent.isEmpty() && !encContent.equals(message.getContent()) ) {
+            message.setContent(encContent);
+            changed = true;
+        }
+
+        if ( body.isWithLlmContent() ) {
+            if ( body.getLlmContent() != null && !body.getLlmContent().isEmpty() && !body.getLlmContent().equals(message.getLlmDescription()) ) {
+                message.setLlmDescription(body.getLlmContent());
+                changed = true;
+            }
+        }
+
+        if ( changed ) {
+            privTicketMessageRepository.save(message);
+
+            // add a trace of this action in the Audit Log
+            auditIntegration.auditLog(
+                ModuleCatalog.Modules.TICKETS,
+                ActionCatalog.getActionName(ActionCatalog.Actions.MESSAGE_UPDATE),
+                requester,
+                "Support manager update message id  #{1} on ticket id #{0}",
+                new String[]{""+body.getId(), ""+body.getMessageId()}
+            );
+        }
+    }
+
+
+
     // =====================================================================================================
     // Find Tickets
     // =====================================================================================================
@@ -1033,10 +1102,16 @@ public class PrivTicketsService {
                     // admin get plain text
                     t.setTopic(this.decryptTicketContentPersonalData(t.getTopic()));
                     t.setContent(this.decryptTicketContentPersonalData(t.getContent()));
+                    for ( PrivTicketMessage m : messages ) {
+                        m.setContent(this.decryptTicketContentPersonalData(m.getContent()));
+                    }
                 } else {
                     // user get obfuscated text
                     t.setTopic(this.obfuscateTicketContentPersonalData(t.getTopic()));
                     t.setContent(this.obfuscateTicketContentPersonalData(t.getContent()));
+                    for ( PrivTicketMessage m : messages ) {
+                        m.setContent(this.obfuscateTicketContentPersonalData(m.getContent()));
+                    }
                 }
                 return PrivTicketUserDetailResponseItf.initFromTicketandMessages(t, messages);
             } else {
