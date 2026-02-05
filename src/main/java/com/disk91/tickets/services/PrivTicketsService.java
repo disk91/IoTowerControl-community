@@ -1073,6 +1073,65 @@ public class PrivTicketsService {
     }
 
     // =====================================================================================================
+    // Get count of assigned & pending tickets
+    // =====================================================================================================
+
+    /**
+     * Count the pending and assigned tickets for the requester.
+     * This is used to display a badge with the number of pending/assigned tickets in the support interface.
+     *
+     * @param requester
+     * @param request
+     * @return
+     * @throws ITParseException
+     * @throws ITRightException
+     */
+    public PrivTicketPendingResponseItf countPendingAndAssignedTickets(
+            String requester,
+            HttpServletRequest request
+    ) throws ITRightException {
+
+        PrivTicketPendingResponseItf ret = new PrivTicketPendingResponseItf();
+        try {
+            User u = userCommon.getUser(requester); // will throw ITNotFoundException if not valid
+            boolean isAdmin = u.isInRole(UsersRolesCache.StandardRoles.ROLE_SUPPORT_MANAGER);
+
+            if ( !isAdmin ) {
+                ret.setAssigned(0);
+                // User not having access to support just get 0
+                if (!u.isInRole(UsersRolesCache.StandardRoles.ROLE_SUPPORT_USER)) {
+                    ret.setPending(0);
+                } else {
+                    // For non admin, we count only the assigned tickets to the requester and pending tickets created by the requester
+                    int pending = privTicketRepository.countByUserLoginAndStatusInAndUserPending(
+                            requester,
+                            List.of(PrivTicketStatus.OPEN.name(), PrivTicketStatus.RESP_PENDING.name()),
+                            true
+                    );
+                    ret.setPending(pending);
+                }
+            } else {
+                // For admin, we count all the pending tickets and all the assigned tickets to the requester
+                int pending = privTicketRepository.countByStatusInAndAdminPending(
+                        List.of(PrivTicketStatus.OPEN.name(), PrivTicketStatus.RESP_PENDING.name()),
+                        true
+                );
+                int assigned = privTicketRepository.countByAssignedToAndStatusIn(
+                        requester,
+                        List.of(PrivTicketStatus.OPEN.name(), PrivTicketStatus.RESP_PENDING.name())
+                );
+                ret.setPending(pending);
+                ret.setAssigned(assigned);
+            }
+
+        } catch (ITNotFoundException x) {
+            throw new ITRightException("tickets-creation-user-not-found");
+        }
+        return ret;
+    }
+
+
+    // =====================================================================================================
     // Get one ticket with messages
     // =====================================================================================================
 

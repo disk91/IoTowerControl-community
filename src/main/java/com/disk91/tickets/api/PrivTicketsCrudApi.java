@@ -237,5 +237,47 @@ public class PrivTicketsCrudApi {
         }
     }
 
+    /**
+     * Get the number of pending tickets
+     *
+     * This endpoint is accessible to any user and returns the number of pending tickets where the user have an action
+     * this is related to the end-user open tickets waiting for a response of the total number open and waiting for an
+     * admin response.
+     * It also returns the number of open tickets affected to a given admin for affected tickets
+     *
+     */
+    @Operation(
+            summary = "Count pending and affected tickets.",
+            description = "This endpoint is accessible to any user and returns the number of pending tickets where the user have an action " +
+                    "this is related to the end-user open tickets waiting for a response of the total number open and waiting for an admin response. " +
+                    "It also returns the number of open tickets affected to a given admin for affected tickets. No need to have a support role to simplify front.",
+            responses = {
+                    @ApiResponse(responseCode = "200", description = "Ticket count", content = @Content(schema = @Schema(implementation = PrivTicketPendingResponseItf.class))),
+                    @ApiResponse(responseCode = "403", description = "Forbidden", content = @Content(schema = @Schema(implementation = ActionResult.class)))
+            }
+    )
+    @RequestMapping(
+            value = "/pending",
+            produces = "application/json",
+            method = RequestMethod.GET
+    )
+    @PreAuthorize("hasRole('ROLE_LOGIN_COMPLETE')")
+    // ----------------------------------------------------------------------
+    public ResponseEntity<?> getTicketPending(
+            HttpServletRequest request
+    ) {
+        try {
+            String requester = request.getUserPrincipal().getName();
+            PrivTicketPendingResponseItf ticket = ticketsService.countPendingAndAssignedTickets(
+                    requester,
+                    request
+            );
+            return new ResponseEntity<>(ticket, HttpStatus.OK);
+        } catch (ITRightException e) {
+            return new ResponseEntity<>(ActionResult.FORBIDDEN(e.getMessage()), HttpStatus.FORBIDDEN);
+        }
+    }
+
+
 
 }

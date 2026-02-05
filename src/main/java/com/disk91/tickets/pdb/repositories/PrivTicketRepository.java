@@ -55,4 +55,35 @@ public interface PrivTicketRepository extends CrudRepository<PrivTicket, Long> {
         */
        List<PrivTicket> findByTopicContainingIgnoreCaseAndStatusIn(String keyword, List<String> statuses);
        int countByTopicContainingIgnoreCaseAndStatusIn(String keyword, List<String> statuses);
+
+
+       /**
+        * Count the number of ticket crated by one user, open, with user_pending status true
+        * Normal user knows actions he has on ticket
+        *
+        * @param userLogin
+        * @param statuses
+        * @param userPending
+        * @return
+        */
+       int countByUserLoginAndStatusInAndUserPending(String userLogin, List<String> statuses, boolean userPending);
+
+       /**
+        * Count the tickets open with ending action from support manager
+        * @param statuses
+        * @param adminPending
+        * @return
+        */
+       int countByStatusInAndAdminPending(List<String> statuses, boolean adminPending);
+
+
+       /**
+        * Count the tickets specifically assigned to a support manager currently open
+        *
+        * @param assignedTo
+        * @param statuses
+        * @return
+        */
+       int countByAssignedToAndStatusIn(String assignedTo, List<String> statuses);
+
 }
