@@ -115,6 +115,53 @@ public class PrivTicketsSupportApi {
 
 
     /**
+     * Get One ticket and the associated response. The ticket information ar all retrieved as this endpoint is
+     * used by admin, and it is used to modify the metadata information related to the ticket.
+     *
+     * Only Support Manager can access this endpoint
+     *
+     */
+    @Operation(
+            summary = "Get one ticket details with associated responses.",
+            description = "Get One ticket and the associated response. The ticket information ar all retrieved as this endpoint is " +
+                    "used by admin, and it is used to modify the metadata information related to the ticket. " +
+                    "The ROLE_SUPPORT_MANAGER is required to access this endpoint.",
+            responses = {
+                    @ApiResponse(responseCode = "200", description = "Ticket Details", content = @Content(schema = @Schema(implementation = PrivTicketSupportResponseItf.class))),
+                    @ApiResponse(responseCode = "400", description = "Parse Error", content = @Content(schema = @Schema(implementation = ActionResult.class))),
+                    @ApiResponse(responseCode = "403", description = "Forbidden", content = @Content(schema = @Schema(implementation = ActionResult.class)))
+            }
+    )
+    @RequestMapping(
+            value = "/{ticketId}/",
+            produces = "application/json",
+            method = RequestMethod.GET
+    )
+    @PreAuthorize("hasRole('ROLE_LOGIN_COMPLETE') and hasRole('ROLE_SUPPORT_MANAGER')")
+    // ----------------------------------------------------------------------
+    public ResponseEntity<?> getOneTickets(
+            HttpServletRequest request,
+            @Parameter(required = true, name = "ticketId", description = "Id of the ticket to get details for")
+            @PathVariable("ticketId") long ticketId
+    ) {
+        try {
+            String requester = request.getUserPrincipal().getName();
+            PrivTicketSupportResponseItf ticket = ticketsService.getOneSupportTicket(
+                    requester,
+                    ticketId,
+                    request
+            );
+            return new ResponseEntity<>(ticket, HttpStatus.OK);
+        } catch (ITParseException e) {
+            return new ResponseEntity<>(ActionResult.BADREQUEST(e.getMessage()), HttpStatus.BAD_REQUEST);
+        } catch (ITRightException | ITNotFoundException e) {
+            return new ResponseEntity<>(ActionResult.FORBIDDEN(e.getMessage()), HttpStatus.FORBIDDEN);
+        }
+    }
+
+
+
+    /**
      * Ticket modification by support manager
      *
      * This endpoint allows a support manager to modify the content of a ticket that was created.

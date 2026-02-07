@@ -35,6 +35,12 @@ public class PrivTicketAbstractResponseItf {
     )
     protected long id;
 
+    @Schema(
+            description = "Ticket owner (login or email), only for admin",
+            example = "john.doe@foo.bar",
+            requiredMode = Schema.RequiredMode.NOT_REQUIRED
+    )
+    protected String owner;
 
     @Schema(
             description = "Ticket short title (Markdown allowed)",
@@ -84,10 +90,10 @@ public class PrivTicketAbstractResponseItf {
     // Constructors
 
     public static PrivTicketAbstractResponseItf initFromTicket(PrivTicket ticket) {
-        return PrivTicketAbstractResponseItf.initFromTicket(ticket, false,0);
+        return PrivTicketAbstractResponseItf.initFromTicket(ticket, "", false,0);
     }
 
-    public static PrivTicketAbstractResponseItf initFromTicket(PrivTicket ticket, boolean forAdmin, int totalCount) {
+    public static PrivTicketAbstractResponseItf initFromTicket(PrivTicket ticket, String owner, boolean forAdmin, int totalCount) {
         PrivTicketAbstractResponseItf t = new PrivTicketAbstractResponseItf();
         t.setId(ticket.getId());
         t.setTopic(ticket.getTopic());
@@ -107,6 +113,7 @@ public class PrivTicketAbstractResponseItf {
         t.setUserPending(ticket.isUserPending());
         t.setAdminPending(ticket.isAdminPending());
         t.setCountItems(totalCount);
+        t.setOwner(owner);
         return t;
     }
 
@@ -167,5 +174,13 @@ public class PrivTicketAbstractResponseItf {
 
     public void setAdminPending(boolean adminPending) {
         this.adminPending = adminPending;
+    }
+
+    public String getOwner() {
+        return owner;
+    }
+
+    public void setOwner(String owner) {
+        this.owner = owner;
     }
 }
