@@ -740,7 +740,7 @@ public class PrivTicketsService {
         String patternString = "~~enc_(\\d+)_(.*?)~~";
         Pattern pattern = Pattern.compile(patternString);
         Matcher matcher = pattern.matcher(content);
-        StringBuffer sb = new StringBuffer();
+        StringBuilder sb = new StringBuilder();
         while (matcher.find()) {
             String charNumStr = matcher.group(1);
             String encrypted = matcher.group(2);
@@ -1321,6 +1321,11 @@ public class PrivTicketsService {
                 }
             } catch (ITNotFoundException ignored) {}
 
+            // decrypt content for support manager
+            t.setTopic(this.decryptTicketContentPersonalData(t.getTopic()));
+            t.setContent(this.decryptTicketContentPersonalData(t.getContent()));
+            t.setTechContext(this.decryptTicketContentPersonalData(t.getTechContext()));
+
             PrivTicketSupportResponseItf ret = PrivTicketSupportResponseItf.initFromTicket(t, fullName, assignedToFN);
 
             // Get messages
@@ -1344,6 +1349,7 @@ public class PrivTicketsService {
                         }
                     } catch (ITParseException ignored) {}
 
+                    m.setContent(this.decryptTicketContentPersonalData(m.getContent()));
                     PrivSupportMessageContent resp = PrivSupportMessageContent.initFromMessage(responderName, m);
                     ret.getResponses().add(resp);
                 }
