@@ -19,6 +19,7 @@ package com.disk91.tickets.api.interfaces;
 
 import com.disk91.common.tools.CustomField;
 import com.disk91.tickets.pdb.entities.sub.PrivTicketPriority;
+import com.disk91.tickets.pdb.entities.sub.PrivTicketStatus;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.tags.Tag;
 
@@ -112,6 +113,13 @@ public class PrivTicketUpdateBody {
             requiredMode = Schema.RequiredMode.NOT_REQUIRED
     )
     protected boolean faqPublic = false;
+
+    @Schema(
+            description = "Ticket Status (OPEN, PENDING, CLOSED, CLOSE_KB)",
+            example = "OPEN",
+            requiredMode = Schema.RequiredMode.NOT_REQUIRED
+    )
+    protected PrivTicketStatus status = PrivTicketStatus.OPEN;
 
 
     // ==========================
@@ -208,5 +216,13 @@ public class PrivTicketUpdateBody {
 
     public void setAssignedTo(String assignedTo) {
         this.assignedTo = assignedTo;
+    }
+
+    public PrivTicketStatus getStatus() {
+        return status;
+    }
+
+    public void setStatus(PrivTicketStatus status) {
+        this.status = status;
     }
 }

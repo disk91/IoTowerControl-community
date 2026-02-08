@@ -29,9 +29,8 @@ import java.util.UUID;
 @Table(
         name = "tickets_messages",
         indexes = {
-                @Index(name = "idx_tic_creationMs_key", columnList = "creation_ms", unique = false),
-                @Index(name = "idx_tic_status_key", columnList = "status", unique = false),
-                @Index(name = "idx_tic_ticket_id", columnList = "ticket_id", unique = false),
+                @Index(name = "idx_ticmes_creationMs_key", columnList = "creation_ms", unique = false),
+                @Index(name = "idx_ticmes_ticket_id", columnList = "ticket_id", unique = false),
         }
 )
 public class PrivTicketMessage {

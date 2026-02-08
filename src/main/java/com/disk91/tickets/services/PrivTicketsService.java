@@ -871,6 +871,60 @@ public class PrivTicketsService {
             ticket.setFaqPublic(body.isFaqPublic());
             changed = true;
         }
+
+        if ( body.getStatus() != ticket.getStatus() ) {
+            ticket.setStatus(body.getStatus());
+            if ( body.getStatus() == PrivTicketStatus.CLOSED || body.getStatus() == PrivTicketStatus.CLOSED_KB ) {
+                ticket.setClosedMs(Now.NowUtcMs());
+            } else {
+                ticket.setClosedMs(0);
+            }
+            changed = true;
+        }
+
+        // Test the context of the ticket for the presence of personal data and update the content with encrypted personal data if needed
+        if ( body.getContext() != null && !body.getContext().isEmpty()) {
+            // list context items and search for new
+            for ( CustomField cf : body.getContext() ) {
+                if ( cf.getName() == null || cf.getValue() == null ) throw new ITParseException("ticket-update-context-invalid-field");
+
+                CustomField f = ticket.getCustomFieldByName(cf.getName());
+                if ( f == null ) {
+                    // add new field
+                    ticket.getContext().add(cf);
+                    changed = true;
+                } else {
+                    if ( !cf.getValue().equals(f.getValue()) ) {
+                        // update existing field (not cloned, same object)
+                        f.setValue(cf.getValue());
+                        changed = true;
+                    }
+                }
+            }
+            // list removed fields
+            List<CustomField> toRemove = new ArrayList<>();
+            for ( CustomField f : ticket.getContext() ) {
+                boolean found = false;
+                for ( CustomField cf : body.getContext() ) {
+                    if ( cf.getName().equals(f.getName()) ) {
+                        found = true;
+                        break;
+                    }
+                }
+                if ( !found ) {
+                    toRemove.add(f);
+                }
+            }
+            if ( !toRemove.isEmpty() ) {
+                ticket.getContext().removeAll(toRemove);
+                changed = true;
+            }
+        } else if ( ticket.getContext() != null && !ticket.getContext().isEmpty()) {
+            // clear it
+            ticket.setContext(new ArrayList<>());
+            changed = true;
+        }
+
         if ( changed ) {
             privTicketRepository.save(ticket);
 
@@ -1250,18 +1304,20 @@ public class PrivTicketsService {
             }
             String assignedToFN = "Unassigned";
             try {
-                User assignedTo = userCommon.getUser(t.getAssignedTo());
-                if ( assignedTo.isPersonalDataAccessible() ) {
-                    assignedTo.setKeys(commonConfig.getEncryptionKey(), commonConfig.getApplicationKey());
-                    String firstName = assignedTo.getEncProfileFirstName();
-                    String lastName = assignedTo.getEncProfileLastName();
-                    if ( firstName != null && !firstName.isEmpty()) {
-                        assignedToFN = firstName + " ";
+                if ( t.getAssignedTo() != null && !t.getAssignedTo().isEmpty()) {
+                    User assignedTo = userCommon.getUser(t.getAssignedTo());
+                    if (assignedTo.isPersonalDataAccessible()) {
+                        assignedTo.setKeys(commonConfig.getEncryptionKey(), commonConfig.getApplicationKey());
+                        String firstName = assignedTo.getEncProfileFirstName();
+                        String lastName = assignedTo.getEncProfileLastName();
+                        if (firstName != null && !firstName.isEmpty()) {
+                            assignedToFN = firstName + " ";
+                        }
+                        if (lastName != null && !lastName.isEmpty()) {
+                            assignedToFN += lastName;
+                        }
+                        assignedToFN = assignedToFN.trim();
                     }
-                    if ( lastName != null && !lastName.isEmpty()) {
-                        assignedToFN += lastName;
-                    }
-                    assignedToFN = assignedToFN.trim();
                 }
             } catch (ITNotFoundException ignored) {}
 
@@ -1298,6 +1354,43 @@ public class PrivTicketsService {
         }
     }
 
+    // =====================================================================================================
+    // Get the list of Ticket Managers
+    // =====================================================================================================
+
+    /**
+     * Get the list of support managers with their id, login and full name. This is used to display the list of
+     * support managers in the ticket assignment dropdown in the support interface.
+     */
+    public List<PrivTicketSupportManagersResponseItf> getSupportManagers(
+            String requester,
+            HttpServletRequest request
+    ) throws ITParseException {
+
+        List<PrivTicketSupportManagersResponseItf> ret = new ArrayList<>();
+        List<User> managers = userCommon.getUsersByRole(new ArrayList<>(List.of(new UsersRolesCache.StandardRoles[]{UsersRolesCache.StandardRoles.ROLE_SUPPORT_MANAGER})));
+        for ( User m : managers ) {
+            String fullName = m.getLogin();
+            if ( m.isPersonalDataAccessible() ) {
+                m.setKeys(commonConfig.getEncryptionKey(), commonConfig.getApplicationKey());
+                String firstName = m.getEncProfileFirstName();
+                String lastName = m.getEncProfileLastName();
+                if ( firstName != null && !firstName.isEmpty()) {
+                    fullName = firstName + " ";
+                }
+                if ( lastName != null && !lastName.isEmpty()) {
+                    fullName += lastName;
+                }
+                fullName = fullName.trim();
+                m.cleanKeys();
+            }
+            PrivTicketSupportManagersResponseItf manager = new PrivTicketSupportManagersResponseItf();
+            manager.setSupportManagerLogin(m.getLogin());
+            manager.setSupportManagerFullName(fullName);
+            ret.add(manager);
+        }
+        return ret;
+    }
 
     // =====================================================================================================
     // Hard delete ticket & cascade messages

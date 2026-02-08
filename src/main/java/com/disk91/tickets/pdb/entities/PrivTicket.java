@@ -120,6 +120,17 @@ public class PrivTicket {
 
     // ================================================================================================================
 
+    public CustomField getCustomFieldByName(String name) {
+        if (context != null) {
+            for (CustomField cf : context) {
+                if (cf.getName().compareTo(name) == 0) {
+                    return cf;
+                }
+            }
+        }
+        return null;
+    }
+
 
     // ================================================================================================================
     // Getters & Setters

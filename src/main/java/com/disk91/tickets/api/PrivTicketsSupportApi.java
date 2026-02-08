@@ -242,4 +242,43 @@ public class PrivTicketsSupportApi {
         }
     }
 
+
+    /**
+     * Get the list of the support Manager, this is to have the list of user we can assign a ticket.
+     * Only Support Manager can access this endpoint
+     *
+     */
+    @Operation(
+            summary = "Get list of support managers.",
+            description = "Get the list of the support Manager, this is to have the list of user we can assign a ticket. " +
+                    "The ROLE_SUPPORT_MANAGER is required to access this endpoint.",
+            responses = {
+                    @ApiResponse(responseCode = "200", description = "Support Manager list",
+                            content = @Content(array = @ArraySchema(schema = @Schema( implementation = PrivTicketSupportManagersResponseItf.class)))),
+                    @ApiResponse(responseCode = "400", description = "Parse Error", content = @Content(schema = @Schema(implementation = ActionResult.class))),
+                    @ApiResponse(responseCode = "403", description = "Forbidden", content = @Content(schema = @Schema(implementation = ActionResult.class)))
+            }
+    )
+    @RequestMapping(
+            value = "/managers",
+            produces = "application/json",
+            method = RequestMethod.GET
+    )
+    @PreAuthorize("hasRole('ROLE_LOGIN_COMPLETE') and hasRole('ROLE_SUPPORT_MANAGER')")
+    // ----------------------------------------------------------------------
+    public ResponseEntity<?> getManagersList(
+            HttpServletRequest request
+    ) {
+        try {
+            String requester = request.getUserPrincipal().getName();
+            List<PrivTicketSupportManagersResponseItf> managers = ticketsService.getSupportManagers(
+                    requester,
+                    request
+            );
+            return new ResponseEntity<>(managers, HttpStatus.OK);
+        } catch (ITParseException e) {
+            return new ResponseEntity<>(ActionResult.BADREQUEST(e.getMessage()), HttpStatus.BAD_REQUEST);
+        }
+    }
+
 }
