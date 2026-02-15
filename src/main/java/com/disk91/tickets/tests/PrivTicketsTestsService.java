@@ -203,7 +203,7 @@ public class PrivTicketsTestsService {
         } else {
             commonTestsService.success("[ticket] encryption/decryption methods are working fine");
         }
-        String obfuscated = privTicketsService.obfuscateTicketContentPersonalData(plain);
+        String obfuscated = PrivTicketsService.obfuscateTicketContentPersonalData(plain);
         commonTestsService.info("[ticket] plain obfuscated content: {}",obfuscated);
         if ( obfuscated.compareTo(plain) != 0 ) {
             commonTestsService.error("[ticket] plain obfuscated content is different from the plain one");
@@ -211,7 +211,7 @@ public class PrivTicketsTestsService {
         } else {
             commonTestsService.success("[ticket] plain obfuscated method is working fine");
         }
-        obfuscated = privTicketsService.obfuscateTicketContentPersonalData(encrypted);
+        obfuscated = PrivTicketsService.obfuscateTicketContentPersonalData(encrypted);
         commonTestsService.info("[ticket] encrypted obfuscated content: {}",obfuscated);
         if ( obfuscated.compareTo(plain) == 0 ) {
             commonTestsService.error("[ticket] encrypted / obfuscated content is equal");

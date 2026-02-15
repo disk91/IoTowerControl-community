@@ -77,6 +77,7 @@ public class PrivTicketsService {
     protected final DiscordTools discordTools;
     protected final PrivTicketsMessages privTicketsMessages;
     protected final AuditIntegration auditIntegration;
+    protected final PrivTicketsKBService privTicketsKBService;
 
     // when we want to return to anonymous user a fake ticket id let's have a system to make it real a bit...
     protected long fakeTicketId = 625;
@@ -90,7 +91,8 @@ public class PrivTicketsService {
             EmailTools _emailTools,
             DiscordTools _discordTools,
             PrivTicketsMessages _privTicketsMessages,
-            AuditIntegration _auditIntegration
+            AuditIntegration _auditIntegration,
+            PrivTicketsKBService _privTicketsKBService
     ) {
         this.userCommon = _userCommon;
         this.commonConfig = _commonConfig;
@@ -101,6 +103,7 @@ public class PrivTicketsService {
         this.discordTools = _discordTools;
         this.privTicketsMessages = _privTicketsMessages;
         this.auditIntegration = _auditIntegration;
+        this.privTicketsKBService = _privTicketsKBService;
     }
 
 
@@ -247,7 +250,7 @@ public class PrivTicketsService {
 
         // To post in email later
         TextContentRenderer text = TextContentRenderer.builder().build();
-        String topicText = this.obfuscateTicketContentPersonalData(this.encryptTicketContentPersonalData(text.render(_topic).trim()));
+        String topicText = obfuscateTicketContentPersonalData(this.encryptTicketContentPersonalData(text.render(_topic).trim()));
 
         PrivTicket _tick = new PrivTicket();
         _tick.setTopic(this.encryptTicketContentPersonalData(topic));
@@ -340,6 +343,10 @@ public class PrivTicketsService {
         // Persist ticket
         PrivTicket saved = privTicketRepository.save(_tick);
         this.fakeTicketId = saved.getId()+1;
+
+        // If eligible for KB, create the KB entry right now
+        privTicketsKBService.processOneTicket(saved);
+
 
         // Inform ticket manager about this new ticket
         if ( reportCreation && !ticketsConfig.getTicketsManagerEmail().isEmpty() ) {
@@ -483,7 +490,7 @@ public class PrivTicketsService {
         String content = renderer.render(_content).trim();
         TextContentRenderer text = TextContentRenderer.builder().build();
         String contentText = text.render(_content).trim(); // to send by email later
-        contentText = this.obfuscateTicketContentPersonalData(this.encryptTicketContentPersonalData(contentText));
+        contentText = obfuscateTicketContentPersonalData(this.encryptTicketContentPersonalData(contentText));
 
         // ---------------------------------------------------------
         // Create the new Message
@@ -570,6 +577,10 @@ public class PrivTicketsService {
                 }
             }
         }
+
+        // If eligible for KB, create the KB entry right now
+        privTicketsKBService.processOneTicket(ticket);
+
         return ticket;
     }
 
@@ -761,7 +772,7 @@ public class PrivTicketsService {
      * when we have ~~enc_charnum_encrypted~~ we replace by ~~**********~~ with charnum same number of *
      * if the chain does not match "enc_" keep it unchanged
      */
-    public String obfuscateTicketContentPersonalData(String content) throws ITParseException {
+    public static String obfuscateTicketContentPersonalData(String content) throws ITParseException {
         String patternString = "~~enc_(\\d+)_(.*?)~~";
         Pattern pattern = Pattern.compile(patternString);
         Matcher matcher = pattern.matcher(content);
@@ -837,6 +848,9 @@ public class PrivTicketsService {
                     "Support manager update ticket id #{0}",
                     new String[]{""+body.getId()}
                 );
+
+                // If eligible for KB, create the KB entry right now
+                privTicketsKBService.processOneTicket(ticket);
             }
             return;
         }
@@ -936,6 +950,9 @@ public class PrivTicketsService {
                     "Support manager update ticket id #{0}",
                     new String[]{""+body.getId()}
             );
+
+            // If eligible for KB, create the KB entry right now
+            privTicketsKBService.processOneTicket(ticket);
         }
     }
 
@@ -1005,6 +1022,9 @@ public class PrivTicketsService {
                 "Support manager update message id  #{1} on ticket id #{0}",
                 new String[]{""+body.getId(), ""+body.getMessageId()}
             );
+
+            // If eligible for KB, create the KB entry right now
+            privTicketsKBService.processOneTicket(ticket);
         }
     }
 
@@ -1044,8 +1064,8 @@ public class PrivTicketsService {
 
         ArrayList<PrivTicketAbstractResponseItf> response = new ArrayList<>();
         for ( PrivTicket t : tickets ) {
-            t.setTopic(this.obfuscateTicketContentPersonalData(t.getTopic()));
-            t.setContent(this.obfuscateTicketContentPersonalData(t.getContent()));
+            t.setTopic(obfuscateTicketContentPersonalData(t.getTopic()));
+            t.setContent(obfuscateTicketContentPersonalData(t.getContent()));
             PrivTicketAbstractResponseItf tick = PrivTicketAbstractResponseItf.initFromTicket(t);
             response.add(tick);
         }
@@ -1249,10 +1269,10 @@ public class PrivTicketsService {
                     }
                 } else {
                     // user get obfuscated text
-                    t.setTopic(this.obfuscateTicketContentPersonalData(t.getTopic()));
-                    t.setContent(this.obfuscateTicketContentPersonalData(t.getContent()));
+                    t.setTopic(obfuscateTicketContentPersonalData(t.getTopic()));
+                    t.setContent(obfuscateTicketContentPersonalData(t.getContent()));
                     for ( PrivTicketMessage m : messages ) {
-                        m.setContent(this.obfuscateTicketContentPersonalData(m.getContent()));
+                        m.setContent(obfuscateTicketContentPersonalData(m.getContent()));
                     }
                 }
                 return PrivTicketUserDetailResponseItf.initFromTicketandMessages(t, messages);
@@ -1399,6 +1419,27 @@ public class PrivTicketsService {
     }
 
     // =====================================================================================================
+    // Ai response API
+    // =====================================================================================================
+
+    /**
+     * Generate a response from AI and knowledge base for a given ticket. This is used to provide a proposed
+     * response to the support manager when he is answering a ticket.
+     * Only Support manager can call this API, verified upstream.
+     */
+    public PrivTicketAiResponseResponseItf getAiResponse(
+            String requester,
+            long ticketId,
+            HttpServletRequest request
+    ) throws ITParseException, ITNotFoundException {
+        PrivTicket t = privTicketRepository.findById(ticketId).orElseThrow(()->new ITNotFoundException("tickets-ticket-not-found"));
+        return PrivTicketAiResponseResponseItf.initFromLlmQueryResponseItf(privTicketsKBService.proposePrivateResponseWithAI(t));
+    }
+
+
+
+
+        // =====================================================================================================
     // Hard delete ticket & cascade messages
     // =====================================================================================================
 

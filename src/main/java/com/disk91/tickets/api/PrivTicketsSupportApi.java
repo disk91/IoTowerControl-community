@@ -281,4 +281,44 @@ public class PrivTicketsSupportApi {
         }
     }
 
+    /**
+     * Get a response proposed by AI using the knowledge base and the content of the ticket.
+     * This endpoint is used to provide a proposal of response to the support manager
+     *
+     */
+    @Operation(
+            summary = "Get a AI response.",
+            description = "Get a response proposed by AI using the knowledge base and the content of the ticket. " +
+                    "The ROLE_SUPPORT_MANAGER is required to access this endpoint.",
+            responses = {
+                    @ApiResponse(responseCode = "200", description = "Ai Response", content = @Content(schema = @Schema(implementation = PrivTicketAiResponseResponseItf.class))),
+                    @ApiResponse(responseCode = "400", description = "Parse Error", content = @Content(schema = @Schema(implementation = ActionResult.class))),
+                    @ApiResponse(responseCode = "403", description = "Forbidden", content = @Content(schema = @Schema(implementation = ActionResult.class)))
+            }
+    )
+    @RequestMapping(
+            value = "/{ticketId}/ai",
+            produces = "application/json",
+            method = RequestMethod.GET
+    )
+    @PreAuthorize("hasRole('ROLE_LOGIN_COMPLETE') and hasRole('ROLE_SUPPORT_MANAGER')")
+    // ----------------------------------------------------------------------
+    public ResponseEntity<?> getAiResponse(
+            HttpServletRequest request,
+            @Parameter(required = true, name = "ticketId", description = "Id of the ticket to get response proposed for")
+            @PathVariable("ticketId") long ticketId
+    ) {
+        try {
+            String requester = request.getUserPrincipal().getName();
+            PrivTicketAiResponseResponseItf resp = ticketsService.getAiResponse(
+                    requester,
+                    ticketId,
+                    request
+            );
+            return new ResponseEntity<>(resp, HttpStatus.OK);
+        } catch (ITParseException | ITNotFoundException e) {
+            return new ResponseEntity<>(ActionResult.BADREQUEST(e.getMessage()), HttpStatus.BAD_REQUEST);
+        }
+    }
+
 }

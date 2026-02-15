@@ -86,4 +86,23 @@ public interface PrivTicketRepository extends CrudRepository<PrivTicket, Long> {
         */
        int countByAssignedToAndStatusIn(String assignedTo, List<String> statuses);
 
+
+       // --- KB & FAQ specific queries ---
+       // @TODO : manage paging for high number of tickets in KB/FAQ
+
+       /**
+        * Get the tickets eligible for public FAQ
+        */
+        List<PrivTicket> findByFaqPublicTrueAndStatusIn(List<String> statuses);
+
+       /**
+        * Get the tickets eligible for non public FAQ
+        */
+       List<PrivTicket> findByFaqEligibleTrueAndStatusIn(List<String> statuses);
+
+       /**
+        * Get the tickets eligible or KB
+        */
+       List<PrivTicket> findByStatusIn(List<String> statuses);
+
 }
