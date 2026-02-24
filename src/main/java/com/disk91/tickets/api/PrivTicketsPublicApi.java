@@ -54,7 +54,7 @@ public class PrivTicketsPublicApi {
     /**
      * Create a new ticket w/o being authenticated
      *
-     * This endpoint allows an anonymous user to create a new ticket. the ticket contains markdown content and requires
+     * This endpoint allows an anonymous user to create a new ticket. the ticket contains Markdown content and requires
      * an email. The ticket creation is a two phase process where the user must confirm the ticket creation with a code
      * returned by this endpoint. Not a large security but avoid dumb bots to create tickets.
      * When a misusage is identified, the response will be like a success to avoid giving information to attackers.
@@ -66,7 +66,7 @@ public class PrivTicketsPublicApi {
                           "This tickets contains Markdown content and will be validated or rejected based on basic validation rules. " +
                           "Ticket creation requires a two step call, first get a code to be added to the second call to confirm the creation. ",
             responses = {
-                    @ApiResponse(responseCode = "200", description = "Ticket acepeted", content = @Content(schema = @Schema(implementation = PrivTicketCreationResponseItf.class))),
+                    @ApiResponse(responseCode = "200", description = "Ticket accepted", content = @Content(schema = @Schema(implementation = PrivTicketCreationResponseItf.class))),
                     @ApiResponse(responseCode = "201", description = "Ticket created", content = @Content(schema = @Schema(implementation = PrivTicketCreationResponseItf.class))),
                     @ApiResponse(responseCode = "400", description = "Parse Error", content = @Content(schema = @Schema(implementation = ActionResult.class)))
             }
