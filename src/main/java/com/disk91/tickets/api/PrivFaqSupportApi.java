@@ -25,6 +25,8 @@ import com.disk91.tickets.api.interfaces.*;
 import com.disk91.tickets.pdb.entities.PrivTicket;
 import com.disk91.tickets.services.PrivTicketsService;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.ArraySchema;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
@@ -37,6 +39,9 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
+
+import java.util.List;
+import java.util.Optional;
 
 @Tag( name = "FAQ api", description = "Api dedicated to faq sub-feature for tickets" )
 @CrossOrigin
@@ -98,6 +103,47 @@ public class PrivFaqSupportApi {
         } catch (Exception e) {
             log.error("[tickets] Unexpected error while creating ticket: {}", e.getMessage(), e);
             return new ResponseEntity<>(ActionResult.BADREQUEST("ticket-creation-failed"), HttpStatus.BAD_REQUEST);
+        }
+    }
+
+
+    /**
+     * Get the private FAQ ticket list
+     *
+     * This endpoint returns the list of FAQ tickets that are public and can be display w/o being logger like on a
+     * website. FAQ tickets are special tickets that are created by support manager and contains information for users
+     * even not identified.
+     *
+     */
+    @Operation(
+            summary = "List the private FAQ tickets.",
+            description = "This allows a identified user access the FAQ information. " +
+                    "This endpoint returns the list of FAQ tickets that are private and requires to be logged in. " +
+                    "FAQ tickets are special tickets that are created by support manager and contains information for users even not identified." +
+                    "FAQ contains Markdown content. You can specify a page and a page size.",
+            responses = {
+                    @ApiResponse(responseCode = "200", description = "FAQ entries list",
+                            content = @Content(array = @ArraySchema(schema = @Schema( implementation = PrivTicketFaqResponseItf.class)))),
+                    @ApiResponse(responseCode = "400", description = "Parse Error", content = @Content(schema = @Schema(implementation = ActionResult.class)))
+            }
+    )
+    @RequestMapping(
+            value = "",
+            produces = "application/json",
+            method = RequestMethod.GET
+    )
+    @PreAuthorize("hasRole('ROLE_LOGIN_COMPLETE')")
+    // ----------------------------------------------------------------------
+    public ResponseEntity<?> getPublicFaq(
+            HttpServletRequest request,
+            @Parameter(required = false, name = "page", description = "Page number starting at 0", example = "0") @RequestParam("page") Optional<Integer> page,
+            @Parameter(required = false, name = "size", description = "Page size", example = "10") @RequestParam("size") Optional<Integer> size
+    ) {
+        try {
+            List<PrivTicketFaqResponseItf> r = ticketsService.listFaqTickets(request.getUserPrincipal().getName(), request, size.orElse(10), page.orElse(0));
+            return new ResponseEntity<>(r, HttpStatus.OK);
+        } catch (ITParseException e) {
+            return new ResponseEntity<>(ActionResult.BADREQUEST(e.getMessage()), HttpStatus.BAD_REQUEST);
         }
     }
 

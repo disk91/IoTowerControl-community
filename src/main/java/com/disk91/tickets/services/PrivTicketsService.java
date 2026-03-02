@@ -1437,9 +1437,7 @@ public class PrivTicketsService {
     }
 
 
-
-
-        // =====================================================================================================
+    // =====================================================================================================
     // Hard delete ticket & cascade messages
     // =====================================================================================================
 
@@ -1451,6 +1449,52 @@ public class PrivTicketsService {
         privTicketRepository.delete(t);
     }
 
+
+    // =====================================================================================================
+    // Get The FAQ Tickets, public and private
+    // =====================================================================================================
+
+    protected List<PrivTicket> _publicFaqCache = null;
+    protected long _publicFaqCacheLastUpdateMs = 0;
+
+    public List<PrivTicketFaqResponseItf> listFaqTickets(
+            String requester,
+            HttpServletRequest request,
+            int pageSize,
+            int pageNumber
+    ) throws ITParseException {
+
+        List<PrivTicket> tickets;
+        if (requester == null) {
+            // Public faq only
+            if ( _publicFaqCacheLastUpdateMs == 0 || (Now.NowUtcMs() - _publicFaqCacheLastUpdateMs) > 2*Now.ONE_MINUTE || _publicFaqCache == null || _publicFaqCache.isEmpty() ) {
+                _publicFaqCache = privTicketRepository.findByFaqPublicTrueAndStatusInOrderByIdDesc(List.of(PrivTicketStatus.CLOSED_KB.name(), PrivTicketStatus.CLOSED.name()));
+                _publicFaqCacheLastUpdateMs = Now.NowUtcMs();
+            }
+            tickets = _publicFaqCache;
+        } else {
+            // Private faq
+            tickets = privTicketRepository.findByFaqEligibleTrueAndStatusInOrderByIdDesc(List.of(PrivTicketStatus.CLOSED_KB.name(), PrivTicketStatus.CLOSED.name()));
+        }
+
+        ArrayList<PrivTicketFaqResponseItf> response = new ArrayList<>();
+        int skip = pageNumber * pageSize;
+        int count = pageSize;
+        for (PrivTicket t : tickets) {
+            log.info("[FAQ] Checking ticket id {} for FAQ listing - skip {}, count {}", t.getId(), skip, count);
+            if (skip == 0) {
+                if (count > 0) {
+                    // Admin sees the personal data plain
+                    t.setTopic(obfuscateTicketContentPersonalData(t.getTopic()));
+                    t.setContent(obfuscateTicketContentPersonalData(t.getContent()));
+                    PrivTicketFaqResponseItf tick = PrivTicketFaqResponseItf.initFromTicket(t, tickets.size());
+                    response.add(tick);
+                    count--;
+                } else break;
+            } else skip--;
+        }
+        return response;
+    }
 
 
 }

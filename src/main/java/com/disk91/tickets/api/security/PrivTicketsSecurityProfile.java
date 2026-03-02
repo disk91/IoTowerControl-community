@@ -54,6 +54,7 @@ public class PrivTicketsSecurityProfile {
                         // Allows public creation and response
                         .requestMatchers("/tickets/1.0/public/create").permitAll()
                         .requestMatchers("/tickets/1.0/public/respond").permitAll()
+                        .requestMatchers("/tickets/1.0/public/faq").permitAll()
                         // Allow all OPTIONS requests
                         .requestMatchers(HttpMethod.OPTIONS).permitAll()
                         // Others

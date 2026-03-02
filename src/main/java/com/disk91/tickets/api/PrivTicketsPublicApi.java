@@ -23,10 +23,14 @@ import com.disk91.common.tools.RandomString;
 import com.disk91.common.tools.exceptions.ITNotFoundException;
 import com.disk91.common.tools.exceptions.ITParseException;
 import com.disk91.common.tools.exceptions.ITRightException;
+import com.disk91.tickets.api.interfaces.PrivTicketAbstractResponseItf;
 import com.disk91.tickets.api.interfaces.PrivTicketCreationBody;
 import com.disk91.tickets.api.interfaces.PrivTicketCreationResponseItf;
+import com.disk91.tickets.api.interfaces.PrivTicketFaqResponseItf;
 import com.disk91.tickets.services.PrivTicketsService;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.ArraySchema;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
@@ -39,6 +43,9 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
+
+import java.util.List;
+import java.util.Optional;
 
 @Tag( name = "Tickets public management", description = "Operation w/o authentication required" )
 @CrossOrigin
@@ -107,5 +114,43 @@ public class PrivTicketsPublicApi {
         }
     }
 
+    /**
+     * Get the public FAQ ticket list
+     *
+     * This endpoint returns the list of FAQ tickets that are public and can be display w/o being logger like on a
+     * website. FAQ tickets are special tickets that are created by support manager and contains information for users
+     * even not identified.
+     *
+     */
+    @Operation(
+            summary = "List the public FAQ tickets.",
+            description = "This allows an anonymous user access the FAQ information. " +
+                    "This endpoint returns the list of FAQ tickets that are public and can be display w/o being logger like on a website. " +
+                    "FAQ tickets are special tickets that are created by support manager and contains information for users even not identified." +
+                    "FAQ contains Markdown content. You can specify a page and a page size.",
+            responses = {
+                    @ApiResponse(responseCode = "200", description = "FAQ entries list",
+                            content = @Content(array = @ArraySchema(schema = @Schema( implementation = PrivTicketFaqResponseItf.class)))),
+                    @ApiResponse(responseCode = "400", description = "Parse Error", content = @Content(schema = @Schema(implementation = ActionResult.class)))
+            }
+    )
+    @RequestMapping(
+            value = "/faq",
+            produces = "application/json",
+            method = RequestMethod.GET
+    )
+    // ----------------------------------------------------------------------
+    public ResponseEntity<?> getPublicFaq(
+            HttpServletRequest request,
+            @Parameter(required = false, name = "page", description = "Page number starting at 0", example = "0") @RequestParam("page") Optional<Integer> page,
+            @Parameter(required = false, name = "size", description = "Page size", example = "10") @RequestParam("size") Optional<Integer> size
+    ) {
+        try {
+            List<PrivTicketFaqResponseItf> r = ticketsService.listFaqTickets(null, request, size.orElse(10), page.orElse(0));
+            return new ResponseEntity<>(r, HttpStatus.OK);
+        } catch (ITParseException e) {
+            return new ResponseEntity<>(ActionResult.BADREQUEST(e.getMessage()), HttpStatus.BAD_REQUEST);
+        }
+    }
 
 }

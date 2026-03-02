@@ -95,10 +95,14 @@ public interface PrivTicketRepository extends CrudRepository<PrivTicket, Long> {
         */
         List<PrivTicket> findByFaqPublicTrueAndStatusIn(List<String> statuses);
 
+       List<PrivTicket> findByFaqPublicTrueAndStatusInOrderByIdDesc(List<String> statuses);
+
        /**
         * Get the tickets eligible for non public FAQ
         */
        List<PrivTicket> findByFaqEligibleTrueAndStatusIn(List<String> statuses);
+
+       List<PrivTicket> findByFaqEligibleTrueAndStatusInOrderByIdDesc(List<String> statuses);
 
        /**
         * Get the tickets eligible or KB
