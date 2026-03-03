@@ -1481,7 +1481,6 @@ public class PrivTicketsService {
         int skip = pageNumber * pageSize;
         int count = pageSize;
         for (PrivTicket t : tickets) {
-            log.info("[FAQ] Checking ticket id {} for FAQ listing - skip {}, count {}", t.getId(), skip, count);
             if (skip == 0) {
                 if (count > 0) {
                     // Admin sees the personal data plain
