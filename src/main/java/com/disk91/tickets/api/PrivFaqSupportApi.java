@@ -102,7 +102,7 @@ public class PrivFaqSupportApi {
             return new ResponseEntity<>(ActionResult.FORBIDDEN(e.getMessage()), HttpStatus.FORBIDDEN);
         } catch (Exception e) {
             log.error("[tickets] Unexpected error while creating ticket: {}", e.getMessage(), e);
-            return new ResponseEntity<>(ActionResult.BADREQUEST("ticket-creation-failed"), HttpStatus.BAD_REQUEST);
+            return new ResponseEntity<>(ActionResult.BADREQUEST("tickets-creation-failed"), HttpStatus.BAD_REQUEST);
         }
     }
 

@@ -193,7 +193,7 @@ public class PrivTicketsSupportApi {
         try {
             String requester = request.getUserPrincipal().getName();
             ticketsService.managerUpdateTicket(requester, body, request);
-            return new ResponseEntity<>(ActionResult.OK("ticket-ticket-updated"), HttpStatus.OK);
+            return new ResponseEntity<>(ActionResult.OK("tickets-ticket-updated"), HttpStatus.OK);
         } catch (ITParseException e) {
             return new ResponseEntity<>(ActionResult.BADREQUEST(e.getMessage()), HttpStatus.BAD_REQUEST);
         } catch (ITRightException | ITNotFoundException e) {
@@ -234,7 +234,7 @@ public class PrivTicketsSupportApi {
         try {
             String requester = request.getUserPrincipal().getName();
             ticketsService.managerUpdateTicketMessage(requester, body, request);
-            return new ResponseEntity<>(ActionResult.OK("ticket-ticket-updated"), HttpStatus.OK);
+            return new ResponseEntity<>(ActionResult.OK("tickets-ticket-updated"), HttpStatus.OK);
         } catch (ITParseException e) {
             return new ResponseEntity<>(ActionResult.BADREQUEST(e.getMessage()), HttpStatus.BAD_REQUEST);
         } catch (ITRightException | ITNotFoundException e) {

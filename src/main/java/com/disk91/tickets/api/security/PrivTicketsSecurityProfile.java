@@ -52,6 +52,7 @@ public class PrivTicketsSecurityProfile {
                 .authenticationProvider(jwtAuthenticationProvider)
                 .authorizeHttpRequests((authz) -> authz
                         // Allows public creation and response
+                        .requestMatchers("/tickets/1.0/public/ticket").permitAll()
                         .requestMatchers("/tickets/1.0/public/create").permitAll()
                         .requestMatchers("/tickets/1.0/public/respond").permitAll()
                         .requestMatchers("/tickets/1.0/public/faq").permitAll()

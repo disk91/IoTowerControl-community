@@ -21,12 +21,11 @@ import com.disk91.common.api.interfaces.ActionResult;
 import com.disk91.common.tools.HexCodingTools;
 import com.disk91.common.tools.RandomString;
 import com.disk91.common.tools.exceptions.ITNotFoundException;
+import com.disk91.common.tools.exceptions.ITOverQuotaException;
 import com.disk91.common.tools.exceptions.ITParseException;
 import com.disk91.common.tools.exceptions.ITRightException;
-import com.disk91.tickets.api.interfaces.PrivTicketAbstractResponseItf;
-import com.disk91.tickets.api.interfaces.PrivTicketCreationBody;
-import com.disk91.tickets.api.interfaces.PrivTicketCreationResponseItf;
-import com.disk91.tickets.api.interfaces.PrivTicketFaqResponseItf;
+import com.disk91.tickets.api.interfaces.*;
+import com.disk91.tickets.pdb.entities.PrivTicket;
 import com.disk91.tickets.services.PrivTicketsService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -110,7 +109,92 @@ public class PrivTicketsPublicApi {
             }
         } catch (Exception e) {
             log.error("[tickets] Unexpected error while creating ticket: {}", e.getMessage(), e);
-            return new ResponseEntity<>(ActionResult.BADREQUEST("ticket-creation-failed"), HttpStatus.BAD_REQUEST);
+            return new ResponseEntity<>(ActionResult.BADREQUEST("tickets-creation-failed"), HttpStatus.BAD_REQUEST);
+        }
+    }
+
+    /**
+     * Get an anonymous created ticket content & response with an associated validation code.
+     *
+     * This endpoint return 1 ticket content and the associated responses. The user can read the response and
+     * add another response to complete the ticket. Ticket key required to post the response. Ticket key rotates on
+     * every response.
+     */
+    @Operation(
+            summary = "One public anonymous tickets.",
+            description = "This allows an anonymous user access a ticket using the access key (its own ticket normally). " +
+                    "This endpoint return 1 ticket content and the associated responses. The user can read the response the" +
+                    "access to the ticket is authorized with an access key. ",
+            responses = {
+                    @ApiResponse(responseCode = "200", description = "Ticket", content = @Content(schema = @Schema(implementation = PrivTicketFaqResponseItf.class))),
+                    @ApiResponse(responseCode = "400", description = "Parse Error", content = @Content(schema = @Schema(implementation = ActionResult.class))),
+                    @ApiResponse(responseCode = "403", description = "Forbidden", content = @Content(schema = @Schema(implementation = ActionResult.class)))
+            }
+    )
+    @RequestMapping(
+            value = "/ticket",
+            produces = "application/json",
+            method = RequestMethod.GET
+    )
+    // ----------------------------------------------------------------------
+    public ResponseEntity<?> getPublicTicket(
+            HttpServletRequest request,
+            @Parameter(required = true, name = "ticketId", description = "The ticket you want to access", example = "42") @RequestParam("ticketId") int ticketId,
+            @Parameter(required = true, name = "accessKey", description = "Key to access the ticket", example = "Abcdef1234") @RequestParam("accessKey") String accessKey
+    ) {
+        try {
+            PrivTicketUserDetailResponseItf r = ticketsService.getOneAnonymousTicket(
+                    accessKey,
+                    ticketId,
+                    request
+            );
+            return new ResponseEntity<>(r, HttpStatus.OK);
+        } catch (ITParseException | ITNotFoundException e) {
+            return new ResponseEntity<>(ActionResult.BADREQUEST(e.getMessage()), HttpStatus.BAD_REQUEST);
+        } catch (ITRightException e) {
+            return new ResponseEntity<>(ActionResult.FORBIDDEN(e.getMessage()), HttpStatus.FORBIDDEN);
+        } catch (ITOverQuotaException e) {
+            return new ResponseEntity<>(ActionResult.FORBIDDEN(e.getMessage()), HttpStatus.GONE);
+        }
+    }
+
+    /**
+     * Add a response to an existing message in a ticket associated with a validation code.
+     *
+     * This endpoint add a response to an existing ticket using a validation code to Authorize the access to the ticket.
+     */
+    @Operation(
+            summary = "One public anonymous tickets.",
+            description = "This allows an anonymous user access a ticket using the access key (its own ticket normally). " +
+                    "This endpoint return 1 ticket content and the associated responses. The user can read the response the" +
+                    "access to the ticket is authorized with an access key. ",
+            responses = {
+                    @ApiResponse(responseCode = "200", description = "Response accepted", content = @Content(schema = @Schema(implementation = ActionResult.class))),
+                    @ApiResponse(responseCode = "400", description = "Parse Error", content = @Content(schema = @Schema(implementation = ActionResult.class))),
+                    @ApiResponse(responseCode = "403", description = "Forbidden", content = @Content(schema = @Schema(implementation = ActionResult.class)))
+            }
+    )
+    @RequestMapping(
+            value = "/ticket",
+            produces = "application/json",
+            method = RequestMethod.PUT
+    )
+    // ----------------------------------------------------------------------
+    public ResponseEntity<?> putPublicTicket(
+            HttpServletRequest request,
+            @RequestBody(required = true) PrivTicketUserMessageBody body
+    ) {
+        try {
+            ticketsService.addMessageOrClose(
+                    null,
+                    body,
+                    request
+            );
+            return new ResponseEntity<>(ActionResult.OK("tickte-new-response-added"), HttpStatus.OK);
+        } catch (ITParseException | ITNotFoundException e) {
+            return new ResponseEntity<>(ActionResult.BADREQUEST(e.getMessage()), HttpStatus.BAD_REQUEST);
+        } catch (ITRightException e) {
+            return new ResponseEntity<>(ActionResult.FORBIDDEN(e.getMessage()), HttpStatus.FORBIDDEN);
         }
     }
 

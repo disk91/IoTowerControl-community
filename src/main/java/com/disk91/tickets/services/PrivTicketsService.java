@@ -21,6 +21,7 @@ import com.disk91.audit.integration.AuditIntegration;
 import com.disk91.common.config.CommonConfig;
 import com.disk91.common.config.ModuleCatalog;
 import com.disk91.common.tools.*;
+import com.disk91.common.tools.exceptions.ITOverQuotaException;
 import com.disk91.tickets.api.interfaces.*;
 import com.disk91.tickets.api.interfaces.sub.PrivSupportMessageContent;
 import com.disk91.tickets.config.ActionCatalog;
@@ -213,26 +214,26 @@ public class PrivTicketsService {
         // Validate inputs are present and of expected type
         if ( body == null ) {
             log.warn("[tickets] Ticket creation called with null body by {}", requester);
-            throw new ITParseException("ticket-creation-body-empty");
+            throw new ITParseException("tickets-creation-body-empty");
         }
 
         // Basic content validation
         if ( body.getTopic() == null || body.getTopic().trim().length() < 5 ) {
-            throw new ITParseException("ticket-creation-content-too-short");
+            throw new ITParseException("tickets-creation-content-too-short");
         }
 
         if ( body.getContent() == null || body.getContent().trim().length() < 5 ) {
-            throw new ITParseException("ticket-creation-content-too-short");
+            throw new ITParseException("tickets-creation-content-too-short");
         }
 
         // Reject obvious HTML/script injection inside markdown
         if ( body.getContent().matches("(?s).*<\\s*script\\b.*>.*") || body.getContent().matches("(?s).*<[^>]+>.*") ) {
             log.warn("[tickets] Ticket content contains HTML/script tags - possible injection by {}", requester);
-            throw new ITParseException("ticket-content-invalid-markdown");
+            throw new ITParseException("tickets-content-invalid-markdown");
         }
         if ( body.getTopic().matches("(?s).*<\\s*script\\b.*>.*") || body.getTopic().matches("(?s).*<[^>]+>.*") ) {
             log.warn("[tickets] Ticket content contains HTML/script tags - possible injection by {}", requester);
-            throw new ITParseException("ticket-content-invalid-markdown");
+            throw new ITParseException("tickets-content-invalid-markdown");
         }
 
         // -----------------------------------------------------------
@@ -396,18 +397,18 @@ public class PrivTicketsService {
         // Validate inputs are present and of expected type
         if ( body == null ) {
             log.warn("[tickets] Ticket update called with null body by {}", requester);
-            throw new ITParseException("ticket-creation-body-empty");
+            throw new ITParseException("tickets-creation-body-empty");
         }
 
         // Make sure we have a content, but we can also jut close the ticket
         if ( body.getContent() == null || body.getContent().trim().length() < 5 ) {
-            if ( !body.isCloseTicket() ) throw new ITParseException("ticket-creation-content-too-short");
+            if ( !body.isCloseTicket() ) throw new ITParseException("tickets-creation-content-too-short");
         }
 
         // Reject obvious HTML/script injection inside markdown
         if ( body.getContent().matches("(?s).*<\\s*script\\b.*>.*") || body.getContent().matches("(?s).*<[^>]+>.*") ) {
             log.warn("[tickets] Ticket content contains HTML/script tags - possible injection by {}", requester);
-            throw new ITParseException("ticket-content-invalid-markdown");
+            throw new ITParseException("tickets-content-invalid-markdown");
         }
 
         // Reject if the user right are not valid ( ROLE_SUPPORT_USER already verified upstream - if not anonymous )
@@ -636,21 +637,21 @@ public class PrivTicketsService {
 
         // Validate body presence
         if ( body == null ) {
-            throw new ITParseException("ticket-creation-body-empty");
+            throw new ITParseException("tickets-creation-body-empty");
         }
 
         // Basic checks (reuse createTicket rules for topic/content length)
         if ( body.getTopic() == null || body.getTopic().trim().length() < 5 ) {
-            throw new ITParseException("ticket-creation-content-too-short");
+            throw new ITParseException("tickets-creation-content-too-short");
         }
         if ( body.getContent() == null || body.getContent().trim().length() < 5 ) {
-            throw new ITParseException("ticket-creation-content-too-short");
+            throw new ITParseException("tickets-creation-content-too-short");
         }
 
         // Email must be present for public creation
         if ( body.getEmail() == null || body.getEmail().isEmpty() || !Tools.isValidEmailSyntax(body.getEmail()) ) {
             log.debug("[tickets] Public ticket creation without / invalid email from {}", Tools.getRemoteIp(req));
-            throw new ITParseException("ticket-creation-public-email-missing-invalid");
+            throw new ITParseException("tickets-creation-public-email-missing-invalid");
         }
 
         // Validate email syntax and filters
@@ -693,7 +694,7 @@ public class PrivTicketsService {
                 return resp;
             } else {
                 log.warn("[tickets] Public ticket creation with invalid confirmation code from {}", Tools.getRemoteIp(req));
-                throw new ITRightException("ticket-public-confirmation-invalid");
+                throw new ITRightException("tickets-public-confirmation-invalid");
             }
         }
 
@@ -814,7 +815,7 @@ public class PrivTicketsService {
         // Validate inputs are present and of expected type
         if ( body == null ) {
             log.warn("[tickets] Ticket update called with null body by {}", requester);
-            throw new ITParseException("ticket-update-body-empty");
+            throw new ITParseException("tickets-update-body-empty");
         }
 
         // Get the ticket - throw ITNotFoundException if not found
@@ -900,7 +901,7 @@ public class PrivTicketsService {
         if ( body.getContext() != null && !body.getContext().isEmpty()) {
             // list context items and search for new
             for ( CustomField cf : body.getContext() ) {
-                if ( cf.getName() == null || cf.getValue() == null ) throw new ITParseException("ticket-update-context-invalid-field");
+                if ( cf.getName() == null || cf.getValue() == null ) throw new ITParseException("tickets-update-context-invalid-field");
 
                 CustomField f = ticket.getCustomFieldByName(cf.getName());
                 if ( f == null ) {
@@ -980,7 +981,7 @@ public class PrivTicketsService {
         // Validate inputs are present and of expected type
         if ( body == null ) {
             log.warn("[tickets] Ticket update called with null body by {}", requester);
-            throw new ITParseException("ticket-update-body-empty");
+            throw new ITParseException("tickets-update-body-empty");
         }
 
         // Get the ticket - throw ITNotFoundException if not found
@@ -1283,6 +1284,47 @@ public class PrivTicketsService {
             throw new ITRightException("tickets-ticket-access-denied");
         }
     }
+
+    /**
+     * Get one ticket with all reply messages associated, for an anonymous user, the access key is required and
+     * the personal data are obfuscated for the end user. The access key expires.
+     *
+     * Returns
+     * ITOverQuotaException if the access key is valid but expired,
+     * ITNotFoundException if the ticket does not exist
+     * ITRightException if the access key is invalid
+     */
+    public PrivTicketUserDetailResponseItf getOneAnonymousTicket(
+            String accessKey,
+            long ticketId,
+            HttpServletRequest request
+    ) throws ITParseException, ITRightException, ITNotFoundException, ITOverQuotaException {
+
+        PrivTicket t = privTicketRepository.findById(ticketId).orElseThrow(()->new ITNotFoundException("tickets-ticket-not-found"));
+
+        // verify ticket accessKey and returns
+        if ( t.getDirectAccessToken().equals(accessKey) ) {
+          if ( t.getDirectAccessTokenExpiryMs() > Now.NowUtcMs() ) {
+
+              List<PrivTicketMessage> messages = privTicketMessageRepository.findByTicketIdOrderByCreationMsAsc(ticketId);
+
+              t.setTopic(obfuscateTicketContentPersonalData(t.getTopic()));
+              t.setContent(obfuscateTicketContentPersonalData(t.getContent()));
+              for ( PrivTicketMessage m : messages ) {
+                  m.setContent(obfuscateTicketContentPersonalData(m.getContent()));
+              }
+
+              return PrivTicketUserDetailResponseItf.initFromTicketandMessages(t, messages);
+
+          } else {
+              throw new ITOverQuotaException("tickets-ticket-access-expired");
+          }
+        } else {
+            throw new ITRightException("tickets-ticket-access-denied");
+        }
+
+    }
+
 
     /**
      * Get One ticket with all reply messages associated, for support manager with more details than user.

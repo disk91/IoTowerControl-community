@@ -68,7 +68,7 @@ public class PrivTicketUserMessageBody {
             example = "JKZ4654D",
             requiredMode = Schema.RequiredMode.NOT_REQUIRED
     )
-    protected String AuthKey;
+    protected String authKey;
 
 
     // ==========================
@@ -100,11 +100,11 @@ public class PrivTicketUserMessageBody {
     }
 
     public String getAuthKey() {
-        return AuthKey;
+        return authKey;
     }
 
     public void setAuthKey(String authKey) {
-        AuthKey = authKey;
+        this.authKey = authKey;
     }
 
     public boolean isCloseKb() {
