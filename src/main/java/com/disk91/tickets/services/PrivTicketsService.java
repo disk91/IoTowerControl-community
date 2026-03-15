@@ -514,7 +514,9 @@ public class PrivTicketsService {
         // ---------------------------------------------------------
         // Publish the notifications
 
-        String publicUrl = commonConfig.getCommonServiceFrontBaseUrl()+ticketsConfig.getTicketAnonymousResponseLink(""+ticket.getId(), ticket.getDirectAccessToken());
+        String publicUrl = ticketsConfig.getTicketAnonymousResponseLink(""+ticket.getId(), ticket.getDirectAccessToken());
+        if ( !publicUrl.startsWith("http") )  publicUrl = commonConfig.getCommonServiceFrontBaseUrl() + publicUrl;
+
         Object[] argsSub = {
                 commonConfig.getCommonServiceName(),    // service name
                 ""+ticket.getId(),                      // ticket id

@@ -190,7 +190,7 @@ public class PrivTicketsPublicApi {
                     body,
                     request
             );
-            return new ResponseEntity<>(ActionResult.OK("tickte-new-response-added"), HttpStatus.OK);
+            return new ResponseEntity<>(ActionResult.OK("tickets-new-response-added"), HttpStatus.OK);
         } catch (ITParseException | ITNotFoundException e) {
             return new ResponseEntity<>(ActionResult.BADREQUEST(e.getMessage()), HttpStatus.BAD_REQUEST);
         } catch (ITRightException e) {
