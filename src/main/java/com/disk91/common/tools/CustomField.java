@@ -32,6 +32,10 @@ public class CustomField implements CloneableObject<CustomField> {
             this.value = value;
         }
 
+        public static CustomField of(String name, String value) {
+            return new CustomField(name, value);
+        }
+
         @Override
         public CustomField clone() {
             return new CustomField(this.name, this.value);
