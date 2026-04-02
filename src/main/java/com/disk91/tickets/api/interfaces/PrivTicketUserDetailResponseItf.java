@@ -22,6 +22,7 @@ import com.disk91.tickets.pdb.entities.PrivTicket;
 import com.disk91.tickets.pdb.entities.PrivTicketMessage;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.persistence.Column;
 
 import java.util.List;
 
@@ -48,11 +49,17 @@ public class PrivTicketUserDetailResponseItf {
     protected String content;
 
     @Schema(
+            description = "Creation timestamp (MS since epoch)",
+            example = "1782026562",
+            requiredMode = Schema.RequiredMode.REQUIRED
+    )
+    protected long creationMs;
+
+    @Schema(
             description = "List of responses & replies to the ticket",
             requiredMode = Schema.RequiredMode.REQUIRED
     )
     protected List<PrivMessageContent> responses;
-
 
 
     // ==========================
@@ -62,6 +69,7 @@ public class PrivTicketUserDetailResponseItf {
         PrivTicketUserDetailResponseItf t = new PrivTicketUserDetailResponseItf();
         t.setId(ticket.getId());
         t.setContent(ticket.getContent());
+        t.setCreationMs(ticket.getCreationMs());
         t.setResponses( new java.util.ArrayList<PrivMessageContent>() );
         if ( messages != null ) {
             for (PrivTicketMessage mess : messages) {
@@ -89,6 +97,14 @@ public class PrivTicketUserDetailResponseItf {
 
     public void setContent(String content) {
         this.content = content;
+    }
+
+    public long getCreationMs() {
+        return creationMs;
+    }
+
+    public void setCreationMs(long creationMs) {
+        this.creationMs = creationMs;
     }
 
     public List<PrivMessageContent> getResponses() {
