@@ -252,6 +252,7 @@ public class PrivTicketsService {
         // To post in email later
         TextContentRenderer text = TextContentRenderer.builder().build();
         String topicText = obfuscateTicketContentPersonalData(this.encryptTicketContentPersonalData(text.render(_topic).trim()));
+        String contentText = obfuscateTicketContentPersonalData(this.encryptTicketContentPersonalData(text.render(_content).trim()));
 
         PrivTicket _tick = new PrivTicket();
         _tick.setTopic(this.encryptTicketContentPersonalData(topic));
@@ -358,13 +359,24 @@ public class PrivTicketsService {
             String _body = privTicketsMessages.messageTicketSource().getMessage("tickets.messages.creation.body", argsBody, locale);
             emailTools.send(ticketsConfig.getTicketsManagerEmail(), _body, _subject, commonConfig.getCommonMailSender());
         }
+        // Discord message
         if ( reportCreation && !ticketsConfig.getTicketsDiscordWebhookUrl().isEmpty() ) {
             Locale locale = Locale.forLanguageTag(commonConfig.getCommonLangDefault());
-            Object[] argsSub = { commonConfig.getCommonServiceName() };
-            String _subject = privTicketsMessages.messageTicketSource().getMessage("tickets.messages.creation.subject", argsSub, locale);
-            Object[] argsBody = { ""+saved.getId(), topicText };
-            String _body = privTicketsMessages.messageTicketSource().getMessage("tickets.messages.creation.body", argsBody, locale);
-            discordTools.send(ticketsConfig.getTicketsDiscordWebhookUrl(), _body, _subject, "");
+            Object[] argsSub = { saved.getId() };
+            String _subject = privTicketsMessages.messageTicketSource().getMessage("tickets.messages.discord.creation.subject", argsSub, locale);
+            Object[] argsBody = { topicText, contentText.substring(0,Math.min(content.length(), 300))  };
+            String _body = privTicketsMessages.messageTicketSource().getMessage("tickets.messages.discord.creation.body", argsBody, locale);
+            discordTools.send(
+                    "📩",
+                    0x2ab04e,
+                    privTicketsMessages.messageTicketSource().getMessage("tickets.messages.discord.creation.linkTitle", null, locale),
+                    commonConfig.getCommonServiceFrontBaseUrl()+ticketsConfig.getTicketSupportResponseLink(""+saved.getId()),
+                    privTicketsMessages.messageTicketSource().getMessage("tickets.messages.discord.creation.linkText", null, locale),
+                    ticketsConfig.getTicketsDiscordWebhookUrl(),
+                    _body,
+                    _subject,
+                    ""
+            );
         }
 
         return saved;
@@ -568,15 +580,40 @@ public class PrivTicketsService {
                     emailTools.send(ticketsConfig.getTicketsManagerEmail(), _body, _subject, commonConfig.getCommonMailSender());
                 }
             }
+            // Discord message
             if ( !ticketsConfig.getTicketsDiscordWebhookUrl().isEmpty() ) {
                 if ( body.isCloseTicket() ) {
-                    String _subject = privTicketsMessages.messageTicketSource().getMessage("tickets.messages.admin.close.subject", argsSub, locale);
-                    String _body = privTicketsMessages.messageTicketSource().getMessage("tickets.messages.admin.close.body", argsSub, locale);
-                    discordTools.send(ticketsConfig.getTicketsDiscordWebhookUrl(), _body, _subject, "");
+                    Object[] argsClSub = {"" + ticket.getId()};
+                    String _title = privTicketsMessages.messageTicketSource().getMessage("tickets.messages.discord.close.subject", argsClSub, locale);
+                    Object[] argsClBody = {contentText.substring(0, Math.min(content.length(), 300))};
+                    String _body = privTicketsMessages.messageTicketSource().getMessage("tickets.messages.discord.close.body", argsClBody, locale);
+                    discordTools.send(
+                            "📩",
+                            0x2ab04e,
+                            privTicketsMessages.messageTicketSource().getMessage("tickets.messages.discord.close.linkTitle", null, locale),
+                            commonConfig.getCommonServiceFrontBaseUrl() + ticketsConfig.getTicketSupportResponseLink("" + ticket.getId()),
+                            privTicketsMessages.messageTicketSource().getMessage("tickets.messages.discord.close.linkText", null, locale),
+                            ticketsConfig.getTicketsDiscordWebhookUrl(),
+                            _body,
+                            _title,
+                            ""
+                    );
                 } else {
-                    String _subject = privTicketsMessages.messageTicketSource().getMessage("tickets.messages.admin.update.subject", argsSub, locale);
-                    String _body = privTicketsMessages.messageTicketSource().getMessage("tickets.messages.admin.update.body", argsSub, locale);
-                    discordTools.send(ticketsConfig.getTicketsDiscordWebhookUrl(), _body, _subject, "");
+                    Object[] argsClSub = {"" + ticket.getId()};
+                    String _title = privTicketsMessages.messageTicketSource().getMessage("tickets.messages.discord.update.subject", argsClSub, locale);
+                    Object[] argsClBody = {contentText.substring(0, Math.min(content.length(), 300))};
+                    String _body = privTicketsMessages.messageTicketSource().getMessage("tickets.messages.discord.update.body", argsClBody, locale);
+                    discordTools.send(
+                            "📩",
+                            0x2ab04e,
+                            privTicketsMessages.messageTicketSource().getMessage("tickets.messages.discord.update.linkTitle", null, locale),
+                            commonConfig.getCommonServiceFrontBaseUrl() + ticketsConfig.getTicketSupportResponseLink("" + ticket.getId()),
+                            privTicketsMessages.messageTicketSource().getMessage("tickets.messages.discord.update.linkText", null, locale),
+                            ticketsConfig.getTicketsDiscordWebhookUrl(),
+                            _body,
+                            _title,
+                            ""
+                    );
                 }
             }
         }
