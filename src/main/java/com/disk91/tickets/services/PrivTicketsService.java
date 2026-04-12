@@ -113,6 +113,13 @@ public class PrivTicketsService {
     // =====================================================================================================
 
     protected static class myAbstractMarkdownVisitor extends org.commonmark.node.AbstractVisitor {
+
+        protected String baseUrl;
+        myAbstractMarkdownVisitor(String _baseUrl) {
+            super();
+            this.baseUrl = _baseUrl;
+        }
+
         @Override
         public void visit(org.commonmark.node.HtmlInline htmlInline) {
             // Reject HTML inline
@@ -145,8 +152,10 @@ public class PrivTicketsService {
             String destination = image.getDestination();
             if (!isAllowedUrl(destination)) {
                 // Replace markdown image by visible text: [image: alt] (url)
+                // @TODO - unclear why we have a \ at the end of the line in this case
                 String alt = extractText(image);
-                Text replacement = new Text("[image: " + alt + "][" + destination + "]");
+                String text = "[image: " + alt + "][" + destination + "]";
+                Text replacement = new Text(text);
                 image.insertBefore(replacement);
                 image.unlink();
             }
@@ -171,20 +180,17 @@ public class PrivTicketsService {
         }
 
         /**
-         * Validate allowed URL schemes for markdown links and images
+         * Validate allowed URL schemes for Markdown links and images
          *
          * @param url - URL to validate
          * @return true if allowed
          */
         private boolean isAllowedUrl(String url) {
-
             // Reject empty or suspicious URLs
             if (url == null || url.isBlank()) return false;
             String lower = url.toLowerCase(Locale.ROOT);
             // Allow only safe schemes and specific domains
-            // @TODO : adjust with local images or white listed domains if needed
-            if (lower.startsWith("https://foo.bar")) return true;
-            return false;
+            return lower.startsWith(baseUrl + "/files/1.0/");
         }
 
     }
@@ -241,8 +247,8 @@ public class PrivTicketsService {
         Parser parser = Parser.builder().build();
         Node _topic = parser.parse(body.getTopic());
         Node _content = parser.parse(body.getContent());
-        _topic.accept(new myAbstractMarkdownVisitor());
-        _content.accept(new myAbstractMarkdownVisitor());
+        _topic.accept(new myAbstractMarkdownVisitor(commonConfig.getCommonServiceBackBaseUrl()));
+        _content.accept(new myAbstractMarkdownVisitor(commonConfig.getCommonServiceBackBaseUrl()));
 
         // To store as Markdown
         MarkdownRenderer renderer = MarkdownRenderer.builder().build();
@@ -275,7 +281,9 @@ public class PrivTicketsService {
             for (CustomField cf : body.getContext()) {
                 if ( cf.getName() != null && ! cf.getName().isEmpty()
                   && cf.getValue() != null && ! cf.getValue().isEmpty() ){
-                    _tick.getContext().add(cf);
+                    if ( cf.getName().length() <= 256 && cf.getValue().length() <= 16*1024 ) {
+                        _tick.getContext().add(cf);
+                    }
                 }
             }
         }
@@ -364,7 +372,7 @@ public class PrivTicketsService {
             Locale locale = Locale.forLanguageTag(commonConfig.getCommonLangDefault());
             Object[] argsSub = { saved.getId() };
             String _subject = privTicketsMessages.messageTicketSource().getMessage("tickets.messages.discord.creation.subject", argsSub, locale);
-            Object[] argsBody = { topicText, contentText.substring(0,Math.min(content.length(), 300))  };
+            Object[] argsBody = { topicText, contentText.substring(0,Math.min(contentText.length(), 300))  };
             String _body = privTicketsMessages.messageTicketSource().getMessage("tickets.messages.discord.creation.body", argsBody, locale);
             discordTools.send(
                     "📩",
@@ -497,7 +505,7 @@ public class PrivTicketsService {
         // Sanitize Markdown content
         Parser parser = Parser.builder().build();
         Node _content = parser.parse(body.getContent());
-        _content.accept(new myAbstractMarkdownVisitor());
+        _content.accept(new myAbstractMarkdownVisitor(commonConfig.getCommonServiceBackBaseUrl()));
 
         MarkdownRenderer renderer = MarkdownRenderer.builder().build();
         String content = renderer.render(_content).trim();
@@ -585,7 +593,7 @@ public class PrivTicketsService {
                 if ( body.isCloseTicket() ) {
                     Object[] argsClSub = {"" + ticket.getId()};
                     String _title = privTicketsMessages.messageTicketSource().getMessage("tickets.messages.discord.close.subject", argsClSub, locale);
-                    Object[] argsClBody = {contentText.substring(0, Math.min(content.length(), 300))};
+                    Object[] argsClBody = {contentText.substring(0, Math.min(contentText.length(), 300))};
                     String _body = privTicketsMessages.messageTicketSource().getMessage("tickets.messages.discord.close.body", argsClBody, locale);
                     discordTools.send(
                             "📩",
@@ -601,7 +609,7 @@ public class PrivTicketsService {
                 } else {
                     Object[] argsClSub = {"" + ticket.getId()};
                     String _title = privTicketsMessages.messageTicketSource().getMessage("tickets.messages.discord.update.subject", argsClSub, locale);
-                    Object[] argsClBody = {contentText.substring(0, Math.min(content.length(), 300))};
+                    Object[] argsClBody = {contentText.substring(0, Math.min(contentText.length(), 300))};
                     String _body = privTicketsMessages.messageTicketSource().getMessage("tickets.messages.discord.update.body", argsClBody, locale);
                     discordTools.send(
                             "📩",
@@ -941,6 +949,7 @@ public class PrivTicketsService {
             // list context items and search for new
             for ( CustomField cf : body.getContext() ) {
                 if ( cf.getName() == null || cf.getValue() == null ) throw new ITParseException("tickets-update-context-invalid-field");
+                if ( cf.getName().length() > 256 || cf.getValue().length() > 16*1024 ) throw new ITParseException("tickets-update-context-invalid-field");
 
                 CustomField f = ticket.getCustomFieldByName(cf.getName());
                 if ( f == null ) {
