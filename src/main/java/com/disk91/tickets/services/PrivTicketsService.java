@@ -771,6 +771,7 @@ public class PrivTicketsService {
      *                 ));
      */
      public String encryptTicketContentPersonalData(String content) throws ITParseException {
+         if (content == null) return "";
          String patternString = "~~(.*?)~~";
          Pattern pattern = Pattern.compile(patternString);
          Matcher matcher = pattern.matcher(content);
@@ -796,6 +797,7 @@ public class PrivTicketsService {
      * in between ~~ ~~ markers so for ~~enc_11_abcd1234...~~ we will have ~~lorem ipsum~~ charnum is the number of char of the plain payload.
      */
     public String decryptTicketContentPersonalData(String content) throws ITParseException {
+        if (content == null) return "";
         String patternString = "~~enc_(\\d+)_(.*?)~~";
         Pattern pattern = Pattern.compile(patternString);
         Matcher matcher = pattern.matcher(content);
@@ -821,6 +823,7 @@ public class PrivTicketsService {
      * if the chain does not match "enc_" keep it unchanged
      */
     public static String obfuscateTicketContentPersonalData(String content) throws ITParseException {
+        if  (content == null) return "";
         String patternString = "~~enc_(\\d+)_(.*?)~~";
         Pattern pattern = Pattern.compile(patternString);
         Matcher matcher = pattern.matcher(content);
