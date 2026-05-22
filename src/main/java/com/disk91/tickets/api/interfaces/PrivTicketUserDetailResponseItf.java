@@ -56,6 +56,14 @@ public class PrivTicketUserDetailResponseItf {
     protected long creationMs;
 
     @Schema(
+            description = "Status of the ticket",
+            example = "OPEN | CLOSED",
+            requiredMode = Schema.RequiredMode.REQUIRED
+    )
+    protected String status;
+
+
+    @Schema(
             description = "List of responses & replies to the ticket",
             requiredMode = Schema.RequiredMode.REQUIRED
     )
@@ -70,6 +78,16 @@ public class PrivTicketUserDetailResponseItf {
         t.setId(ticket.getId());
         t.setContent(ticket.getContent());
         t.setCreationMs(ticket.getCreationMs());
+        switch (ticket.getStatus()) {
+            case OPEN:
+            case RESP_PENDING:
+                t.setStatus("OPEN");
+                break;
+            case CLOSED:
+            case CLOSED_KB:
+                t.setStatus("CLOSED");
+                break;
+        }
         t.setResponses( new java.util.ArrayList<PrivMessageContent>() );
         if ( messages != null ) {
             for (PrivTicketMessage mess : messages) {
@@ -113,5 +131,13 @@ public class PrivTicketUserDetailResponseItf {
 
     public void setResponses(List<PrivMessageContent> responses) {
         this.responses = responses;
+    }
+
+    public String getStatus() {
+        return status;
+    }
+
+    public void setStatus(String status) {
+        this.status = status;
     }
 }
