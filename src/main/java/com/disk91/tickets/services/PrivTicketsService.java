@@ -1397,15 +1397,22 @@ public class PrivTicketsService {
 
         PrivTicket t = privTicketRepository.findById(ticketId).orElseThrow(()->new ITNotFoundException("tickets-ticket-not-found"));
 
-        // verify ticket belongs to requester or requester is support manager
         try {
+            // verify ticket belongs to requester or requester is support manager
+            // For real, only suport manager can access this API, just make it sure
             User u = userCommon.getUser(requester); // will throw ITNotFoundException if not valid
+            boolean isOwner = t.getUserLogin().equals(u.getLogin());
+            boolean isAdmin = u.isInRole(UsersRolesCache.StandardRoles.ROLE_SUPPORT_MANAGER);
+            if ( !isOwner && !isAdmin  ) throw new ITRightException("tickets-ticket-access-denied");
+
+            // Get the ticket owner name
+            User o = userCommon.getUser(t.getUserLogin()); // will throw ITNotFoundException if not valid
             // get Full name
             String fullName = "John Doe";
-            if ( u.isPersonalDataAccessible() ) {
-                u.setKeys(commonConfig.getEncryptionKey(), commonConfig.getApplicationKey());
-                String firstName = u.getEncProfileFirstName();
-                String lastName = u.getEncProfileLastName();
+            if ( o.isPersonalDataAccessible() ) {
+                o.setKeys(commonConfig.getEncryptionKey(), commonConfig.getApplicationKey());
+                String firstName = o.getEncProfileFirstName();
+                String lastName = o.getEncProfileLastName();
                 if ( firstName != null && !firstName.isEmpty()) {
                     fullName = firstName + " ";
                 }
@@ -1413,7 +1420,7 @@ public class PrivTicketsService {
                     fullName += lastName;
                 }
                 fullName = fullName.trim();
-                u.cleanKeys();
+                o.cleanKeys();
             }
             String assignedToFN = "Unassigned";
             try {
