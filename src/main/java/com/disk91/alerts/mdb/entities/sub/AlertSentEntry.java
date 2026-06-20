@@ -19,36 +19,27 @@
  */
 package com.disk91.alerts.mdb.entities.sub;
 
+import java.util.List;
+
 /**
- * AlertSentEntry - Delivery status record for one medium in an alert instance.
- * Stored inside the Alert document to track per-channel delivery outcome.
+ * AlertSentEntry - Per-user delivery record within an alert instance.
+ * One entry exists for each user targeted by the alert fan-out.
+ * Each entry holds the list of channel delivery outcomes for that user.
  */
 public class AlertSentEntry {
 
-    // Delivery channel used for this entry
-    protected AlertMedium medium;
+    // Login of the user this delivery record belongs to
+    protected String userId;
 
-    // True when the notification was submitted to the delivery provider
-    protected boolean sent;
-
-    // True when an acknowledgement was received from the provider (best-effort)
-    protected boolean ack;
-
-    // Error description when the delivery failed; null or empty on success
-    protected String error;
+    // Delivery outcome for each channel attempted for this user
+    protected List<AlertSentState> state;
 
     // ==========================
     // Getters & Setters
 
-    public AlertMedium getMedium() { return medium; }
-    public void setMedium(AlertMedium medium) { this.medium = medium; }
+    public String getUserId() { return userId; }
+    public void setUserId(String userId) { this.userId = userId; }
 
-    public boolean isSent() { return sent; }
-    public void setSent(boolean sent) { this.sent = sent; }
-
-    public boolean isAck() { return ack; }
-    public void setAck(boolean ack) { this.ack = ack; }
-
-    public String getError() { return error; }
-    public void setError(String error) { this.error = error; }
+    public List<AlertSentState> getState() { return state; }
+    public void setState(List<AlertSentState> state) { this.state = state; }
 }
