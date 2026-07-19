@@ -1399,28 +1399,42 @@ public class PrivTicketsService {
 
         try {
             // verify ticket belongs to requester or requester is support manager
-            // For real, only suport manager can access this API, just make it sure
+            // For real, only support manager can access this API, just make it sure
             User u = userCommon.getUser(requester); // will throw ITNotFoundException if not valid
             boolean isOwner = t.getUserLogin().equals(u.getLogin());
             boolean isAdmin = u.isInRole(UsersRolesCache.StandardRoles.ROLE_SUPPORT_MANAGER);
             if ( !isOwner && !isAdmin  ) throw new ITRightException("tickets-ticket-access-denied");
 
-            // Get the ticket owner name
-            User o = userCommon.getUser(t.getUserLogin()); // will throw ITNotFoundException if not valid
-            // get Full name
+            // Get the ticket owner name (when the ticket has been created by public form, it starts with email_
             String fullName = "John Doe";
-            if ( o.isPersonalDataAccessible() ) {
-                o.setKeys(commonConfig.getEncryptionKey(), commonConfig.getApplicationKey());
-                String firstName = o.getEncProfileFirstName();
-                String lastName = o.getEncProfileLastName();
-                if ( firstName != null && !firstName.isEmpty()) {
-                    fullName = firstName + " ";
+            if ( t.getUserLogin().startsWith("email_") ) {
+                try {
+                    fullName = EncryptionHelper.decrypt(
+                            t.getUserLogin().substring(6),
+                            ticketsConfig.getTicketsAnonymousEncryptionIv(),
+                            commonConfig.getEncryptionKey()
+                    );
+                    if ( fullName == null ) fullName = "anonymous";
+                } catch (Exception e) {
+                    fullName = "anonymous";
+                    log.error("[tickets] Cannot decrypt anonymous ticket id {} - error during decryption", t.getId(), e);
                 }
-                if ( lastName != null && !lastName.isEmpty()) {
-                    fullName += lastName;
+            } else {
+                User o = userCommon.getUser(t.getUserLogin()); // will throw ITNotFoundException if not valid
+                // get Full name
+                if (o.isPersonalDataAccessible()) {
+                    o.setKeys(commonConfig.getEncryptionKey(), commonConfig.getApplicationKey());
+                    String firstName = o.getEncProfileFirstName();
+                    String lastName = o.getEncProfileLastName();
+                    if (firstName != null && !firstName.isEmpty()) {
+                        fullName = firstName + " ";
+                    }
+                    if (lastName != null && !lastName.isEmpty()) {
+                        fullName += lastName;
+                    }
+                    fullName = fullName.trim();
+                    o.cleanKeys();
                 }
-                fullName = fullName.trim();
-                o.cleanKeys();
             }
             String assignedToFN = "Unassigned";
             try {
@@ -1453,21 +1467,27 @@ public class PrivTicketsService {
             if (messages != null) {
                 for (PrivTicketMessage m : messages) {
                     String responderName = "John Doe";
-                    try {
-                        User responder = userCommon.getUser(m.getResponderLogin());
-                        if ( responder.isPersonalDataAccessible() ) {
-                            responder.setKeys(commonConfig.getEncryptionKey(), commonConfig.getApplicationKey());
-                            String firstName = responder.getEncProfileFirstName();
-                            String lastName = responder.getEncProfileLastName();
-                            if ( firstName != null && !firstName.isEmpty()) {
-                                responderName = firstName + " ";
+                    if ( m.getResponderLogin().startsWith("email_") ) {
+                        // publicly created tickets responded by owner
+                        responderName = fullName;
+                    } else {
+                        try {
+                            User responder = userCommon.getUser(m.getResponderLogin());
+                            if (responder.isPersonalDataAccessible()) {
+                                responder.setKeys(commonConfig.getEncryptionKey(), commonConfig.getApplicationKey());
+                                String firstName = responder.getEncProfileFirstName();
+                                String lastName = responder.getEncProfileLastName();
+                                if (firstName != null && !firstName.isEmpty()) {
+                                    responderName = firstName + " ";
+                                }
+                                if (lastName != null && !lastName.isEmpty()) {
+                                    responderName += lastName;
+                                }
+                                responderName = responderName.trim();
                             }
-                            if ( lastName != null && !lastName.isEmpty()) {
-                                responderName += lastName;
-                            }
-                            responderName = responderName.trim();
+                        } catch (ITParseException ignored) {
                         }
-                    } catch (ITParseException ignored) {}
+                    }
 
                     m.setContent(this.decryptTicketContentPersonalData(m.getContent()));
                     PrivSupportMessageContent resp = PrivSupportMessageContent.initFromMessage(responderName, m);
@@ -1476,6 +1496,7 @@ public class PrivTicketsService {
             }
             return ret;
         } catch (ITNotFoundException e) {
+            log.warn("[tickets] Missing information to access ticket {}",e.getMessage());
             throw new ITRightException("tickets-ticket-access-denied");
         }
     }
