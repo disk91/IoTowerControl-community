@@ -1,0 +1,43 @@
+/*
+ * Copyright (c) - Paul Pinault (aka disk91) - 2026.
+ *
+ *    This software component is proprietary and may not be used without prior agreement
+ *    and obtaining a license provided by its author. This software must not be
+ *    redistributed in source code form that could be converted to a free/open-source license.
+ *
+ *    The above copyright notice and this permission notice shall be included in all copies or
+ *    substantial portions of the Software.
+ *
+ *    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ *    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+ *    FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS
+ *    OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+ *    WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+ *    IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+ */
+
+package com.disk91.contacts.mdb.repositories;
+
+import com.disk91.contacts.mdb.entities.PrivContact;
+import org.springframework.data.mongodb.repository.MongoRepository;
+import org.springframework.data.mongodb.repository.Query;
+import org.springframework.stereotype.Repository;
+
+import java.util.List;
+
+@Repository
+public interface PrivContactRepository extends MongoRepository<PrivContact,String> {
+
+    public List<PrivContact> findPrivContactsByOwnerLogin(String ownerLogin);
+
+    /**
+     * Find all contact who belong to any of the given groups,
+     * Used by the alert fan-out when an alert targets multiple groups.
+     * @param groupShortIds - list of group shortIds to search for
+     * @return deduplicated list of users belonging to at least one of the groups
+     */
+    @Query("{ 'groups': { $in: ?0 } }")
+    public List<PrivContact> findByGroupsMembership(List<String> groupShortIds);
+
+
+}

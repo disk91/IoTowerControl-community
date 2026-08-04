@@ -1,11 +1,9 @@
 /*
  * Copyright (c) - Paul Pinault (aka disk91) - 2026.
  *
- *    Permission is hereby granted, free of charge, to any person obtaining a copy of this software
- *    and associated documentation files (the "Software"), to deal in the Software without restriction,
- *    including without limitation the rights to use, copy, modify, merge, publish, distribute,
- *    sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is
- *    furnished to do so, subject to the following conditions:
+ *    This software component is proprietary and may not be used without prior agreement
+ *    and obtaining a license provided by its author. This software must not be
+ *    redistributed in source code form that could be converted to a free/open-source license.
  *
  *    The above copyright notice and this permission notice shall be included in all copies or
  *    substantial portions of the Software.
@@ -136,14 +134,42 @@ public class PrivContact implements CloneableObject<PrivContact> {
     // Constructor
     // ================================================================================================
 
-    public PrivContact of(String _ownerLogin, String _email, String _phone, String _pushAddress, String _firstName, String _lastName) {
+    public static PrivContact of(String _ownerLogin, String _email, String _phone, String _pushAddress, String _firstName, String _lastName, String serverKey, String appKey) throws ITParseException {
         PrivContact contact = new PrivContact();
-        contact.setCreationDate(Now.NowUtcMs());
-        contact.setModificationDate(contact.getCreationDate());
-        contact.setVersion(this.version);
+        contact.setKeys(serverKey, appKey);
+        long now = Now.NowUtcMs();
 
-        // @TODO 
+        contact.setCreationDate(now);
+        contact.setModificationDate(now);
+        contact.setVersion(CONTACT_VERSION);
 
+        contact.setOwnerLogin(_ownerLogin);
+        contact.setEncEmail(_email);
+        contact.setEncPhoneNumber(_phone);
+        contact.setEncPushAddress(_pushAddress);
+        contact.setEncFirstName(_firstName);
+        contact.setEncLastName(_lastName);
+
+        contact.setGroups(new ArrayList<>());
+        contact.getGroups().add(Group.getVirutalGroup(_ownerLogin));
+
+        contact.setAlertPreference(new PrivContactAlertPreference());
+        contact.getAlertPreference().setEmailAlert(_email != null && !_email.isEmpty());
+        contact.getAlertPreference().setSmsAlert(_phone != null && !_phone.isEmpty());
+        contact.getAlertPreference().setPushAlert(_pushAddress != null && !_pushAddress.isEmpty());
+
+        contact.setEncGender("");
+        contact.setEncCompanyName("");
+        contact.setEncAddress("");
+        contact.setEncCity("");
+        contact.setEncZipCode("");
+        contact.setEncCountryCode("");
+        contact.setEncVatNumber("");
+        contact.setLanguage("");
+
+        contact.setCustomFields(new ArrayList<>());
+
+        contact.cleanKeys();
         return contact;
     }
 
