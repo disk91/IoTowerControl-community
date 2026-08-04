@@ -21,11 +21,15 @@ import com.disk91.common.api.interfaces.ActionResult;
 import com.disk91.common.tools.exceptions.ITNotFoundException;
 import com.disk91.common.tools.exceptions.ITParseException;
 import com.disk91.common.tools.exceptions.ITRightException;
+import com.disk91.contacts.api.interfaces.PrivContactAbstractResponseItf;
 import com.disk91.contacts.api.interfaces.PrivContactCreationBody;
 import com.disk91.contacts.api.interfaces.PrivContactCreationResponseItf;
+import com.disk91.contacts.api.interfaces.PrivContactUpdateBody;
 import com.disk91.contacts.mdb.entities.PrivContact;
 import com.disk91.contacts.services.PrivContactsService;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.ArraySchema;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
@@ -38,6 +42,9 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
+
+import java.util.ArrayList;
+import java.util.List;
 
 @Tag( name = "Contacts management", description = "CRUD operation on contacts" )
 @CrossOrigin
@@ -94,6 +101,131 @@ public class PrivContactsCrudApi {
         } catch (Exception e) {
             log.error("[contacts] Unexpected error while creating contact: {}", e.getMessage(), e);
             return new ResponseEntity<>(ActionResult.BADREQUEST("tickets-creation-failed"), HttpStatus.BAD_REQUEST);
+        }
+    }
+
+
+    /**
+     * Update an existing contact. Only the owner can modify a contact.
+     * ROLE_CONTACT_ADMIN owners can also update the group list.
+     * All body fields are optional; null = no change, empty string = clear.
+     */
+    @Operation(
+            summary = "Update an existing contact.",
+            description = "Update a contact identified by its id. Only the owner can modify a contact. " +
+                    "All fields are optional: null means no change, empty string clears the field. " +
+                    "Only ROLE_CONTACT_ADMIN can change the group list.",
+            responses = {
+                    @ApiResponse(responseCode = "200", description = "Contact updated", content = @Content(schema = @Schema(implementation = ActionResult.class))),
+                    @ApiResponse(responseCode = "400", description = "Parse Error", content = @Content(schema = @Schema(implementation = ActionResult.class))),
+                    @ApiResponse(responseCode = "403", description = "Forbidden", content = @Content(schema = @Schema(implementation = ActionResult.class))),
+                    @ApiResponse(responseCode = "404", description = "Contact not found", content = @Content(schema = @Schema(implementation = ActionResult.class)))
+            }
+    )
+    @RequestMapping(
+            value = "/{contactId}",
+            produces = "application/json",
+            method = RequestMethod.PUT
+    )
+    @PreAuthorize("hasRole('ROLE_LOGIN_COMPLETE') and ( hasRole('ROLE_CONTACT_ADMIN') or hasRole('ROLE_CONTACT_WRITE') )")
+    // ----------------------------------------------------------------------
+    public ResponseEntity<?> putUpdateContact(
+            HttpServletRequest request,
+            @Parameter(description = "Contact identifier", required = true) @PathVariable String contactId,
+            @RequestBody(required = true) PrivContactUpdateBody body
+    ) {
+        try {
+            String requester = request.getUserPrincipal().getName();
+            contactsService.updateContact(requester, contactId, body, request);
+            return new ResponseEntity<>(ActionResult.OK("contacts-contact-updated"), HttpStatus.OK);
+        } catch (ITParseException e) {
+            return new ResponseEntity<>(ActionResult.BADREQUEST(e.getMessage()), HttpStatus.BAD_REQUEST);
+        } catch (ITRightException e) {
+            return new ResponseEntity<>(ActionResult.FORBIDDEN(e.getMessage()), HttpStatus.FORBIDDEN);
+        } catch (ITNotFoundException e) {
+            return new ResponseEntity<>(ActionResult.NOTFOUND(e.getMessage()), HttpStatus.NOT_FOUND);
+        } catch (Exception e) {
+            log.error("[contacts] Unexpected error while updating contact {}: {}", contactId, e.getMessage(), e);
+            return new ResponseEntity<>(ActionResult.BADREQUEST("contacts-update-failed"), HttpStatus.BAD_REQUEST);
+        }
+    }
+
+
+    /**
+     * Delete a contact by its id.
+     * Only the owner or a ROLE_CONTACT_ADMIN can delete a contact.
+     */
+    @Operation(
+            summary = "Delete a contact.",
+            description = "Hard-delete a contact identified by its id. " +
+                    "Only the owner or a ROLE_CONTACT_ADMIN can perform this operation.",
+            responses = {
+                    @ApiResponse(responseCode = "200", description = "Contact deleted", content = @Content(schema = @Schema(implementation = ActionResult.class))),
+                    @ApiResponse(responseCode = "403", description = "Forbidden", content = @Content(schema = @Schema(implementation = ActionResult.class))),
+                    @ApiResponse(responseCode = "404", description = "Contact not found", content = @Content(schema = @Schema(implementation = ActionResult.class)))
+            }
+    )
+    @RequestMapping(
+            value = "/{contactId}",
+            produces = "application/json",
+            method = RequestMethod.DELETE
+    )
+    @PreAuthorize("hasRole('ROLE_LOGIN_COMPLETE') and ( hasRole('ROLE_CONTACT_ADMIN') or hasRole('ROLE_CONTACT_WRITE') )")
+    // ----------------------------------------------------------------------
+    public ResponseEntity<?> deleteContact(
+            HttpServletRequest request,
+            @Parameter(description = "Contact identifier", required = true) @PathVariable String contactId
+    ) {
+        try {
+            String requester = request.getUserPrincipal().getName();
+            contactsService.deleteContact(requester, contactId, request);
+            return new ResponseEntity<>(ActionResult.OK("contacts-contact-deleted"), HttpStatus.OK);
+        } catch (ITRightException e) {
+            return new ResponseEntity<>(ActionResult.FORBIDDEN(e.getMessage()), HttpStatus.FORBIDDEN);
+        } catch (ITNotFoundException e) {
+            return new ResponseEntity<>(ActionResult.NOTFOUND(e.getMessage()), HttpStatus.NOT_FOUND);
+        } catch (Exception e) {
+            log.error("[contacts] Unexpected error while deleting contact {}: {}", contactId, e.getMessage(), e);
+            return new ResponseEntity<>(ActionResult.BADREQUEST("contacts-delete-failed"), HttpStatus.BAD_REQUEST);
+        }
+    }
+
+
+    /**
+     * Get the list of contacts owned by the authenticated user.
+     */
+    @Operation(
+            summary = "List contacts owned by the authenticated user.",
+            description = "Returns all contacts for which the requester is the owner. " +
+                    "Personal data is decrypted and returned in full. " +
+                    "Returns empty array when no contacts are found.",
+            responses = {
+                    @ApiResponse(responseCode = "200", description = "List of contacts",
+                            content = @Content(array = @ArraySchema(schema = @Schema(implementation = PrivContactAbstractResponseItf.class)))),
+                    @ApiResponse(responseCode = "403", description = "Forbidden", content = @Content(schema = @Schema(implementation = ActionResult.class)))
+            }
+    )
+    @RequestMapping(
+            value = "",
+            produces = "application/json",
+            method = RequestMethod.GET
+    )
+    @PreAuthorize("hasRole('ROLE_LOGIN_COMPLETE') and ( hasRole('ROLE_CONTACT_ADMIN') or hasRole('ROLE_CONTACT_USER') )")
+    // ----------------------------------------------------------------------
+    public ResponseEntity<?> getContacts(
+            HttpServletRequest request
+    ) {
+        try {
+            String requester = request.getUserPrincipal().getName();
+            List<PrivContactAbstractResponseItf> contacts = contactsService.listContacts(requester, request);
+            return new ResponseEntity<>(contacts, HttpStatus.OK);
+        } catch (ITNotFoundException e) {
+            return new ResponseEntity<>(new ArrayList<>(), HttpStatus.OK);
+        } catch (ITRightException e) {
+            return new ResponseEntity<>(ActionResult.FORBIDDEN(e.getMessage()), HttpStatus.FORBIDDEN);
+        } catch (Exception e) {
+            log.error("[contacts] Unexpected error while listing contacts: {}", e.getMessage(), e);
+            return new ResponseEntity<>(ActionResult.BADREQUEST("contacts-list-failed"), HttpStatus.BAD_REQUEST);
         }
     }
 

@@ -1,0 +1,154 @@
+/*
+ * Copyright (c) - Paul Pinault (aka disk91) - 2026.
+ *
+ *    This software component is proprietary and may not be used without prior agreement
+ *    and obtaining a license provided by its author. This software must not be
+ *    redistributed in source code form that could be converted to a free/open-source license.
+ *
+ *    The above copyright notice and this permission notice shall be included in all copies or
+ *    substantial portions of the Software.
+ *
+ *    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ *    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+ *    FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS
+ *    OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+ *    WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+ *    IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+ */
+package com.disk91.contacts.api.interfaces;
+
+import com.disk91.common.tools.exceptions.ITParseException;
+import com.disk91.contacts.mdb.entities.PrivContact;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.tags.Tag;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * PrivContactAbstractResponseItf - Lightweight contact summary used in list responses.
+ *
+ * All personal data fields are decrypted and returned only to the owner.
+ */
+@Tag(name = "Contact list element", description = "Contact summary returned in list responses")
+public class PrivContactAbstractResponseItf {
+
+    @Schema(
+            description = "Unique identifier of the contact",
+            example = "64a1f3c2e4b0d9f3a2b1c0d7",
+            requiredMode = Schema.RequiredMode.REQUIRED
+    )
+    protected String contactId;
+
+    @Schema(
+            description = "Contact first name",
+            example = "John",
+            requiredMode = Schema.RequiredMode.NOT_REQUIRED
+    )
+    protected String firstName;
+
+    @Schema(
+            description = "Contact last name",
+            example = "Doe",
+            requiredMode = Schema.RequiredMode.NOT_REQUIRED
+    )
+    protected String lastName;
+
+    @Schema(
+            description = "Contact email address",
+            example = "john.doe@example.com",
+            requiredMode = Schema.RequiredMode.NOT_REQUIRED
+    )
+    protected String email;
+
+    @Schema(
+            description = "Contact phone number in E.164 format",
+            example = "+33612345678",
+            requiredMode = Schema.RequiredMode.NOT_REQUIRED
+    )
+    protected String phoneNumber;
+
+    @Schema(
+            description = "Contact push notification address",
+            example = "fcm://device-token-xyz",
+            requiredMode = Schema.RequiredMode.NOT_REQUIRED
+    )
+    protected String pushAddress;
+
+    @Schema(
+            description = "List of group shortIds the contact belongs to",
+            requiredMode = Schema.RequiredMode.NOT_REQUIRED
+    )
+    protected List<String> groups;
+
+    @Schema(
+            description = "Contact creation date in ms since epoch",
+            example = "1700000000000",
+            requiredMode = Schema.RequiredMode.NOT_REQUIRED
+    )
+    protected long creationDate;
+
+    @Schema(
+            description = "Contact last modification date in ms since epoch",
+            example = "1700000000000",
+            requiredMode = Schema.RequiredMode.NOT_REQUIRED
+    )
+    protected long modificationDate;
+
+
+    // ==========================
+    // Factory
+
+    /**
+     * Build a summary response from a PrivContact with keys already set for decryption.
+     * Keys must be set before calling this method and cleaned afterward.
+     * @param contact - contact with encryption keys set
+     * @return populated response object, fields that fail decryption are left empty
+     */
+    public static PrivContactAbstractResponseItf of(PrivContact contact) {
+        PrivContactAbstractResponseItf r = new PrivContactAbstractResponseItf();
+        r.setContactId(contact.getId());
+        r.setGroups(contact.getGroups() != null ? new ArrayList<>(contact.getGroups()) : new ArrayList<>());
+        r.setCreationDate(contact.getCreationDate());
+        r.setModificationDate(contact.getModificationDate());
+
+        try { r.setFirstName(contact.getEncFirstName()); } catch (ITParseException ignored) { r.setFirstName(""); }
+        try { r.setLastName(contact.getEncLastName()); } catch (ITParseException ignored) { r.setLastName(""); }
+        try { r.setEmail(contact.getEncEmail()); } catch (ITParseException ignored) { r.setEmail(""); }
+        try { r.setPhoneNumber(contact.getEncPhoneNumber()); } catch (ITParseException ignored) { r.setPhoneNumber(""); }
+        try { r.setPushAddress(contact.getEncPushAddress()); } catch (ITParseException ignored) { r.setPushAddress(""); }
+
+        return r;
+    }
+
+
+    // ==========================
+    // Getters & Setters
+
+    public String getContactId() { return contactId; }
+    public void setContactId(String contactId) { this.contactId = contactId; }
+
+    public String getFirstName() { return firstName; }
+    public void setFirstName(String firstName) { this.firstName = firstName; }
+
+    public String getLastName() { return lastName; }
+    public void setLastName(String lastName) { this.lastName = lastName; }
+
+    public String getEmail() { return email; }
+    public void setEmail(String email) { this.email = email; }
+
+    public String getPhoneNumber() { return phoneNumber; }
+    public void setPhoneNumber(String phoneNumber) { this.phoneNumber = phoneNumber; }
+
+    public String getPushAddress() { return pushAddress; }
+    public void setPushAddress(String pushAddress) { this.pushAddress = pushAddress; }
+
+    public List<String> getGroups() { return groups; }
+    public void setGroups(List<String> groups) { this.groups = groups; }
+
+    public long getCreationDate() { return creationDate; }
+    public void setCreationDate(long creationDate) { this.creationDate = creationDate; }
+
+    public long getModificationDate() { return modificationDate; }
+    public void setModificationDate(long modificationDate) { this.modificationDate = modificationDate; }
+}

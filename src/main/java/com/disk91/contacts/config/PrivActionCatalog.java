@@ -22,6 +22,10 @@ package com.disk91.contacts.config;
 public class PrivActionCatalog {
     public enum Actions {
         CONTACTS_CREATION,
+        CONTACTS_UPDATE,
+        CONTACTS_OWNER_DELETION,
+        CONTACTS_ADMIN_PARTIAL_DELETION,
+        CONTACTS_ADMIN_FULL_DELETION,
 
         UNKNOWN
     }
@@ -30,6 +34,14 @@ public class PrivActionCatalog {
         switch (action) {
             case CONTACTS_CREATION:
                 return "contacts-creation";
+            case CONTACTS_UPDATE:
+                return "contacts-update";
+            case CONTACTS_OWNER_DELETION:
+                return "contacts-owner-deletion";
+            case CONTACTS_ADMIN_PARTIAL_DELETION:
+                return "contacts-admin-partial-deletion";
+            case CONTACTS_ADMIN_FULL_DELETION:
+                return "contacts-admin-full-deletion";
             case UNKNOWN:
             default:
                 return "unknown";

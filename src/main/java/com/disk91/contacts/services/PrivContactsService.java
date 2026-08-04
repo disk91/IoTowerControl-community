@@ -22,14 +22,12 @@ import com.disk91.common.config.CommonConfig;
 import com.disk91.common.config.ModuleCatalog;
 import com.disk91.common.tools.*;
 import com.disk91.common.tools.exceptions.ITNotFoundException;
-import com.disk91.common.tools.exceptions.ITOverQuotaException;
 import com.disk91.common.tools.exceptions.ITParseException;
 import com.disk91.common.tools.exceptions.ITRightException;
 import com.disk91.contacts.api.interfaces.*;
 import com.disk91.contacts.config.PrivActionCatalog;
 import com.disk91.contacts.mdb.entities.PrivContact;
 import com.disk91.contacts.mdb.repositories.PrivContactRepository;
-import com.disk91.files.config.ActionCatalog;
 import com.disk91.groups.mdb.entities.Group;
 import com.disk91.groups.services.GroupsServices;
 import com.disk91.users.mdb.entities.User;
@@ -234,25 +232,132 @@ public class PrivContactsService {
 
 
     /**
-     * The support manager is allowed to modify an existing ticket created by any user. A trace of modifications is kept.
-     * in the audit system (but modification are not traced).
-     * There are quick modification concerning topic & content and full that can touch all the fields.
+     * Update an existing contact. Only the owner can modify a contact.
+     * ROLE_CONTACT_ADMIN owners can also update the group list.
+     * All body fields are optional: null means no change, empty string clears the field.
+     * When groups is provided by an admin, it fully replaces the current list
+     * (the owner virtual group is always preserved).
      *
-     * The role ROLE_SUPPORT_MANAGER is required to call this function and verified upstream.
-     *
-     * @param requester
-     * @param body
-     * @param request
-     * @throws ITParseException
-     * @throws ITRightException
+     * @param requester - login or apikey of the requester
+     * @param contactId - identifier of the contact to update
+     * @param body - fields to update (null fields are ignored)
+     * @param req - http request for tracing
+     * @throws ITParseException - when a field value is invalid
+     * @throws ITRightException - when requester is not the contact owner or tries unauthorized group changes
+     * @throws ITNotFoundException - when the contact or requester is not found
      */
     public void updateContact(
             String requester,
+            String contactId,
             PrivContactUpdateBody body,
-            HttpServletRequest request
+            HttpServletRequest req
     ) throws ITParseException, ITRightException, ITNotFoundException {
 
+        if ( body == null ) {
+            log.warn("[contacts] Contact update called with null body by {}", requester);
+            throw new ITParseException("contacts-update-body-empty");
+        }
 
+        // Load the contact
+        PrivContact contact = privContactRepository.findById(contactId)
+                .orElseThrow(() -> new ITNotFoundException("contacts-update-contact-not-found"));
+
+        // Load requester to verify ownership and roles
+        User requestorUser = null;
+        try {
+            requestorUser = userCommon.getUser(requester);
+        } catch (ITNotFoundException e) {
+            throw new ITRightException("contacts-update-requester-not-found");
+        }
+
+        // Only the owner can update a contact
+        if ( !contact.getOwnerLogin().equals(requestorUser.getLogin()) ) {
+            log.warn("[contacts] Requester {} tried to update contact {} owned by {}", requester, contactId, contact.getOwnerLogin());
+            throw new ITRightException("contacts-update-not-owner");
+        }
+
+        boolean isContactAdmin = requestorUser.isInRole(UsersRolesCache.StandardRoles.ROLE_CONTACT_ADMIN);
+
+        contact.setKeys(commonConfig.getEncryptionKey(), commonConfig.getApplicationKey());
+
+        // Apply non-null field updates
+        if ( body.getFirstName() != null ) contact.setEncFirstName(body.getFirstName().trim());
+        if ( body.getLastName()  != null ) contact.setEncLastName(body.getLastName().trim());
+
+        if ( body.getEmail() != null ) {
+            if ( !body.getEmail().isBlank() && !Tools.isValidEmailSyntax(body.getEmail()) ) {
+                throw new ITParseException("contacts-update-email-invalid");
+            }
+            contact.setEncEmail(body.getEmail().trim());
+        }
+        if ( body.getPhoneNumber() != null ) contact.setEncPhoneNumber(body.getPhoneNumber().trim());
+        if ( body.getPushAddress() != null ) contact.setEncPushAddress(body.getPushAddress().trim());
+        if ( body.getGender()      != null ) contact.setEncGender(body.getGender());
+        if ( body.getLanguage()    != null ) contact.setLanguage(body.getLanguage());
+        if ( body.getCompanyName() != null ) contact.setEncCompanyName(body.getCompanyName());
+        if ( body.getAddress()     != null ) contact.setEncAddress(body.getAddress());
+        if ( body.getCity()        != null ) contact.setEncCity(body.getCity());
+        if ( body.getZipCode()     != null ) contact.setEncZipCode(body.getZipCode());
+        if ( body.getCountryCode() != null ) contact.setEncCountryCode(body.getCountryCode());
+        if ( body.getVatNumber()   != null ) contact.setEncVatNumber(body.getVatNumber());
+
+        // Update alert preferences to match current contact means state
+        String currentEmail = contact.getEncEmail();
+        String currentPhone = contact.getEncPhoneNumber();
+        String currentPush  = contact.getEncPushAddress();
+        contact.getAlertPreference().setEmailAlert(currentEmail != null && !currentEmail.isBlank());
+        contact.getAlertPreference().setSmsAlert(currentPhone != null && !currentPhone.isBlank());
+        contact.getAlertPreference().setPushAlert(currentPush != null && !currentPush.isBlank());
+
+        // Group update: admin only, fully replaces current list (virtual group always preserved)
+        if ( body.getGroups() != null ) {
+            if ( !isContactAdmin ) {
+                log.warn("[contacts] Non-admin requester {} tried to change groups on contact {}", requester, contactId);
+                throw new ITRightException("contacts-update-group-not-allowed");
+            }
+            ArrayList<String> updatedGroups = new ArrayList<>();
+            // Always keep the owner virtual group
+            String virtualGroup = Group.getVirutalGroup(requestorUser.getLogin());
+            updatedGroups.add(virtualGroup);
+            for ( String groupId : body.getGroups() ) {
+                try {
+                    userCommon.getUserWithRolesAndGroups(
+                            requestorUser.getLogin(),
+                            UsersRolesCache.StandardRoles.ROLE_CONTACT_WRITE.getRoleName(),
+                            UsersRolesCache.StandardRoles.ROLE_CONTACT_ADMIN.getRoleName(),
+                            groupId,
+                            false
+                    );
+                } catch (ITNotFoundException | ITRightException e) {
+                    log.warn("[contacts] Requester {} tried to assign unauthorized group {} on contact {}", requester, groupId, contactId);
+                    throw new ITRightException("contacts-update-group-not-allowed");
+                }
+                if ( !updatedGroups.contains(groupId) ) updatedGroups.add(groupId);
+            }
+            contact.setGroups(updatedGroups);
+        }
+
+        // Apply custom field upserts / deletions
+        if ( body.getCustomFields() != null ) {
+            for ( CustomField cf : body.getCustomFields() ) {
+                if ( cf.getName() != null && !cf.getName().isBlank() && cf.getName().length() <= 256 ) {
+                    // null value removes the field, non-null upserts it
+                    contact.upsertCustomFieldByName(cf.getName(), cf.getValue());
+                }
+            }
+        }
+
+        contact.setModificationDate(Now.NowUtcMs());
+        contact.cleanKeys();
+
+        privContactRepository.save(contact);
+        log.debug("[contacts] Contact {} updated by {}", contactId, requester);
+
+        auditIntegration.auditLog(
+                ModuleCatalog.Modules.CONTACTS,
+                PrivActionCatalog.getActionName(PrivActionCatalog.Actions.CONTACTS_UPDATE),
+                requestorUser.getLogin(), "Contact update: id={0}",
+                new String[]{contactId});
     }
 
 
@@ -262,28 +367,153 @@ public class PrivContactsService {
 
 
     /**
-     * List the contacts owned by the requester.
+     * List all contacts owned by the requester.
+     * Only the owner's contacts are returned; personal data is decrypted for the response.
      *
-     * @param requester
-     * @param closedAsWell
-     * @param request
-     * @return
+     * @param requester - login or apikey of the requester
+     * @param req - http request for tracing
+     * @return list of contact summaries owned by the requester
+     * @throws ITNotFoundException - when requester is not found or owns no contacts
+     * @throws ITRightException - when requester has no read access
      */
     public List<PrivContactAbstractResponseItf> listContacts(
             String requester,
-            HttpServletRequest request
-    ) throws ITParseException, ITRightException {
+            HttpServletRequest req
+    ) throws ITNotFoundException, ITRightException {
+
+        // @TODO : The actual rule will consist of working on the list of groups.
+        //         The user’s group represents the ownership, which is shorter than working directly with the owners for the lists.
+        //         However, this will require a bit more work, since we will need to go through each group and identify which contacts match.
+
+        User requestorUser = null;
+        try {
+            requestorUser = userCommon.getUser(requester);
+        } catch (ITNotFoundException e) {
+            throw new ITRightException("contacts-list-requester-not-found");
+        }
+
+        List<PrivContact> contacts = privContactRepository.findPrivContactsByOwnerLogin(requestorUser.getLogin());
+        if ( contacts.isEmpty() ) throw new ITNotFoundException("contacts-list-none-found");
+
+        // Decrypt and map each contact to the summary response
+        List<PrivContactAbstractResponseItf> response = new ArrayList<>();
+        for ( PrivContact c : contacts ) {
+            c.setKeys(commonConfig.getEncryptionKey(), commonConfig.getApplicationKey());
+            response.add(PrivContactAbstractResponseItf.of(c));
+            c.cleanKeys();
+        }
 
         return response;
     }
-
 
 
     // =====================================================================================================
     // Hard delete contact
     // =====================================================================================================
 
-    public void deleteContact(String contacId) throws ITNotFoundException {
+    /**
+     * Hard-delete a contact. Only the owner or a ROLE_CONTACT_ADMIN can delete a contact.
+     *
+     * @param requester - login or apikey of the requester
+     * @param contactId - identifier of the contact to delete
+     * @param req - http request for tracing
+     * @throws ITNotFoundException - when the contact is not found
+     * @throws ITRightException - when requester has no right to delete
+     */
+    public void deleteContact(
+            String requester,
+            String contactId,
+            HttpServletRequest req
+    ) throws ITNotFoundException, ITRightException {
+
+        PrivContact contact = privContactRepository.findById(contactId)
+                .orElseThrow(() -> new ITNotFoundException("contacts-delete-contact-not-found"));
+
+        User requestorUser = null;
+        try {
+            requestorUser = userCommon.getUser(requester);
+        } catch (ITNotFoundException e) {
+            throw new ITRightException("contacts-delete-requester-not-found");
+        }
+
+        boolean isOwner = contact.getOwnerLogin().equals(requestorUser.getLogin());
+        boolean isAdmin = requestorUser.isInRole(UsersRolesCache.StandardRoles.ROLE_CONTACT_ADMIN);
+
+        if ( !isOwner && !isAdmin ) {
+            log.warn("[contacts] Requester {} tried to delete contact {} owned by {}", requester, contactId, contact.getOwnerLogin());
+            throw new ITRightException("contacts-delete-not-owner");
+        }
+
+        // Admin path: remove only the groups the admin has ROLE_CONTACT_ADMIN rights on.
+        // If the contact ends up with only its owner's virtual group, hard-delete it.
+        // Otherwise just save the reduced group list — the contact remains visible to other groups.
+        if ( !isOwner ) {
+            String ownerVirtualGroup = Group.getVirutalGroup(contact.getOwnerLogin());
+            ArrayList<String> remainingGroups = new ArrayList<>();
+            int initGroupSz = contact.getGroups().size();
+
+            for ( String groupId : contact.getGroups() ) {
+                // The owner's virtual group is never managed by the admin
+                if ( groupId.equals(ownerVirtualGroup) ) {
+                    remainingGroups.add(groupId);
+                    continue;
+                }
+                // Check if requester has ROLE_CONTACT_ADMIN on this group
+                boolean hasAdminRight = false;
+                try {
+                    userCommon.getUserWithRolesAndGroups(
+                            requestorUser.getLogin(),
+                            UsersRolesCache.StandardRoles.ROLE_CONTACT_ADMIN.getRoleName(),
+                            null,
+                            groupId,
+                            false
+                    );
+                    hasAdminRight = true;
+                } catch (ITNotFoundException | ITRightException ignored) { }
+
+                if ( !hasAdminRight ) {
+                    // Keep groups the admin cannot touch
+                    remainingGroups.add(groupId);
+                }
+            }
+
+            if ( remainingGroups.size() == 1 && remainingGroups.contains(ownerVirtualGroup) ) {
+                // Contact is no longer visible to any group other than the owner — hard-delete
+                privContactRepository.deleteById(contactId);
+                log.info("[contacts] Contact {} fully deleted by admin {}", contactId, requester);
+                auditIntegration.auditLog(
+                        ModuleCatalog.Modules.CONTACTS,
+                        PrivActionCatalog.getActionName(PrivActionCatalog.Actions.CONTACTS_ADMIN_FULL_DELETION),
+                        requestorUser.getLogin(), "Contact full admin deletion: id={0} owner={1}",
+                        new String[]{contactId,contact.getOwnerLogin()});
+
+            } else if ( remainingGroups.size() == contact.getGroups().size() ) {
+                // Admin had no rights on any of the contact's groups
+                log.warn("[contacts] Admin {} has no rights on any group of contact {}", requester, contactId);
+                throw new ITRightException("contacts-delete-no-group-rights");
+            } else {
+                // Partial removal: update the contact with the remaining groups
+                contact.setGroups(remainingGroups);
+                privContactRepository.save(contact);
+                log.info("[contacts] Contact {} groups reduced by admin {}, remaining: {}", contactId, requester, remainingGroups);
+                auditIntegration.auditLog(
+                        ModuleCatalog.Modules.CONTACTS,
+                        PrivActionCatalog.getActionName(PrivActionCatalog.Actions.CONTACTS_ADMIN_PARTIAL_DELETION),
+                        requestorUser.getLogin(), "Contact partial admin deletion: id={0} owner={1} removed_grp={2}, remain_grp={3}",
+                        new String[]{contactId,contact.getOwnerLogin(), ""+initGroupSz, ""+contact.getGroups().size()});
+            }
+        } else {
+            // Owner always performs a full hard-delete
+            privContactRepository.deleteById(contactId);
+            log.info("[contacts] Contact {} deleted by owner {}", contactId, requester);
+            auditIntegration.auditLog(
+                    ModuleCatalog.Modules.CONTACTS,
+                    PrivActionCatalog.getActionName(PrivActionCatalog.Actions.CONTACTS_OWNER_DELETION),
+                    requestorUser.getLogin(), "Contact deletion: id={0}",
+                    new String[]{contactId});
+
+        }
+
     }
 
 
