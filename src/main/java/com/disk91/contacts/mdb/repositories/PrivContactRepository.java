@@ -19,6 +19,8 @@
 package com.disk91.contacts.mdb.repositories;
 
 import com.disk91.contacts.mdb.entities.PrivContact;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.mongodb.repository.MongoRepository;
 import org.springframework.data.mongodb.repository.Query;
 import org.springframework.stereotype.Repository;
@@ -31,13 +33,30 @@ public interface PrivContactRepository extends MongoRepository<PrivContact,Strin
     public List<PrivContact> findPrivContactsByOwnerLogin(String ownerLogin);
 
     /**
-     * Find all contact who belong to any of the given groups,
+     * Paginated version for the list endpoint, sorted by the Pageable sort directive.
+     * @param ownerLogin - login hash of the owner
+     * @param pageable - pagination and sort parameters
+     * @return page of contacts
+     */
+    public Page<PrivContact> findPrivContactsByOwnerLogin(String ownerLogin, Pageable pageable);
+
+    /**
+     * Find all contacts belonging to any of the given groups.
      * Used by the alert fan-out when an alert targets multiple groups.
      * @param groupShortIds - list of group shortIds to search for
-     * @return deduplicated list of users belonging to at least one of the groups
+     * @return deduplicated list of contacts belonging to at least one of the groups
      */
     @Query("{ 'groups': { $in: ?0 } }")
     public List<PrivContact> findByGroupsMembership(List<String> groupShortIds);
+
+    /**
+     * Paginated version of findByGroupsMembership.
+     * @param groupShortIds - list of group shortIds to search for
+     * @param pageable - pagination and sort parameters
+     * @return page of contacts belonging to at least one of the groups
+     */
+    @Query("{ 'groups': { $in: ?0 } }")
+    public Page<PrivContact> findByGroupsMembership(List<String> groupShortIds, Pageable pageable);
 
 
 }

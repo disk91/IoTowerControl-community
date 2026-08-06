@@ -95,6 +95,13 @@ public class PrivContactAbstractResponseItf {
     )
     protected long modificationDate;
 
+    @Schema(
+            description = "True when the authenticated user owns this contact and has the right to update or delete it",
+            example = "true",
+            requiredMode = Schema.RequiredMode.REQUIRED
+    )
+    protected boolean editable;
+
 
     // ==========================
     // Factory
@@ -103,14 +110,16 @@ public class PrivContactAbstractResponseItf {
      * Build a summary response from a PrivContact with keys already set for decryption.
      * Keys must be set before calling this method and cleaned afterward.
      * @param contact - contact with encryption keys set
+     * @param editable - true when the requester owns this contact and has write/admin role
      * @return populated response object, fields that fail decryption are left empty
      */
-    public static PrivContactAbstractResponseItf of(PrivContact contact) {
+    public static PrivContactAbstractResponseItf of(PrivContact contact, boolean editable) {
         PrivContactAbstractResponseItf r = new PrivContactAbstractResponseItf();
         r.setContactId(contact.getId());
         r.setGroups(contact.getGroups() != null ? new ArrayList<>(contact.getGroups()) : new ArrayList<>());
         r.setCreationDate(contact.getCreationDate());
         r.setModificationDate(contact.getModificationDate());
+        r.setEditable(editable);
 
         try { r.setFirstName(contact.getEncFirstName()); } catch (ITParseException ignored) { r.setFirstName(""); }
         try { r.setLastName(contact.getEncLastName()); } catch (ITParseException ignored) { r.setLastName(""); }
@@ -151,4 +160,7 @@ public class PrivContactAbstractResponseItf {
 
     public long getModificationDate() { return modificationDate; }
     public void setModificationDate(long modificationDate) { this.modificationDate = modificationDate; }
+
+    public boolean isEditable() { return editable; }
+    public void setEditable(boolean editable) { this.editable = editable; }
 }

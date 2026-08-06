@@ -30,6 +30,7 @@ import com.disk91.contacts.mdb.entities.PrivContact;
 import com.disk91.contacts.mdb.repositories.PrivContactRepository;
 import com.disk91.groups.mdb.entities.Group;
 import com.disk91.groups.services.GroupsServices;
+import com.disk91.groups.tools.GroupsList;
 import com.disk91.users.mdb.entities.User;
 import com.disk91.users.services.UserCommon;
 import com.disk91.users.services.UsersRolesCache;
@@ -38,7 +39,12 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
+
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 
 @Service
@@ -367,23 +373,30 @@ public class PrivContactsService {
 
 
     /**
-     * List all contacts owned by the requester.
-     * Only the owner's contacts are returned; personal data is decrypted for the response.
+     * List contacts visible to the requester (through their groups and sub-groups), paginated,
+     * sorted by modification date descending. Personal data is decrypted for the response.
+     * Each contact carries an "editable" flag: true when the requester is the owner
+     * and holds ROLE_CONTACT_ADMIN or ROLE_CONTACT_WRITE.
      *
      * @param requester - login or apikey of the requester
+     * @param page - 0-based page index (clamped to >= 0)
+     * @param size - page size (clamped to [1, 100])
      * @param req - http request for tracing
-     * @return list of contact summaries owned by the requester
-     * @throws ITNotFoundException - when requester is not found or owns no contacts
-     * @throws ITRightException - when requester has no read access
+     * @return paginated response wrapping contact summaries
+     * @throws ITNotFoundException - when no contacts are visible for this user
+     * @throws ITRightException - when requester cannot be resolved
      */
-    public List<PrivContactAbstractResponseItf> listContacts(
+    public PrivContactListResponseItf listContacts(
             String requester,
+            int page,
+            int size,
             HttpServletRequest req
     ) throws ITNotFoundException, ITRightException {
 
-        // @TODO : The actual rule will consist of working on the list of groups.
-        //         The user’s group represents the ownership, which is shorter than working directly with the owners for the lists.
-        //         However, this will require a bit more work, since we will need to go through each group and identify which contacts match.
+        // Clamp pagination parameters to safe bounds
+        if ( page < 0 ) page = 0;
+        if ( size <= 0 ) size = 25;
+        if ( size > 100 ) size = 100;
 
         User requestorUser = null;
         try {
@@ -392,16 +405,57 @@ public class PrivContactsService {
             throw new ITRightException("contacts-list-requester-not-found");
         }
 
-        List<PrivContact> contacts = privContactRepository.findPrivContactsByOwnerLogin(requestorUser.getLogin());
-        if ( contacts.isEmpty() ) throw new ITNotFoundException("contacts-list-none-found");
+        // Build the complete set of group shortIds the requester can see:
+        // direct groups (including virtual) + all their sub-groups
+        HashSet<String> allGroups = new HashSet<>();
+        for ( String groupId : requestorUser.getAllGroups(true, true, false) ) {
+            allGroups.add(groupId);
+            try {
+                GroupsList gl = groupsServices.getGroupsListByShortId(groupId);
+                for ( Group g : gl.getList() ) {
+                    allGroups.add(g.getShortId());
+                }
+            } catch (ITNotFoundException ignored) { }
+        }
+        HashSet<String> visibleGroups = new HashSet<>();
+        for ( String groupId : allGroups ) {
+            try {
+                userCommon.getUserWithRolesAndGroups(
+                        requestorUser.getLogin(),
+                        UsersRolesCache.StandardRoles.ROLE_CONTACT_ADMIN.getRoleName(),
+                        UsersRolesCache.StandardRoles.ROLE_CONTACT_USER.getRoleName(),
+                        groupId,
+                        false
+                );
+                visibleGroups.add(groupId);
+            } catch (ITNotFoundException | ITRightException ignored) { }
+        }
+        visibleGroups.add(requestorUser.getDefaultGroupId());
 
-        // Decrypt and map each contact to the summary response
-        List<PrivContactAbstractResponseItf> response = new ArrayList<>();
-        for ( PrivContact c : contacts ) {
+        PageRequest pageable = PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "modificationDate"));
+        Page<PrivContact> contactPage = privContactRepository.findByGroupsMembership(new ArrayList<>(visibleGroups), pageable);
+
+        if ( contactPage.isEmpty() ) throw new ITNotFoundException("contacts-list-none-found");
+
+        // Determine edit eligibility once for the whole page
+        boolean canWrite = requestorUser.isInRole(UsersRolesCache.StandardRoles.ROLE_CONTACT_ADMIN)
+                        || requestorUser.isInRole(UsersRolesCache.StandardRoles.ROLE_CONTACT_WRITE);
+        String ownerLogin = requestorUser.getLogin();
+
+        // Decrypt and map each contact; compute editable flag per contact
+        List<PrivContactAbstractResponseItf> items = new ArrayList<>();
+        for ( PrivContact c : contactPage.getContent() ) {
+            boolean editable = canWrite && c.getOwnerLogin().equals(ownerLogin);
             c.setKeys(commonConfig.getEncryptionKey(), commonConfig.getApplicationKey());
-            response.add(PrivContactAbstractResponseItf.of(c));
+            items.add(PrivContactAbstractResponseItf.of(c, editable));
             c.cleanKeys();
         }
+
+        PrivContactListResponseItf response = new PrivContactListResponseItf();
+        response.setTotal(contactPage.getTotalElements());
+        response.setPage(page);
+        response.setSize(size);
+        response.setContacts(items);
 
         return response;
     }

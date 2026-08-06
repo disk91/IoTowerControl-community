@@ -21,15 +21,14 @@ import com.disk91.common.api.interfaces.ActionResult;
 import com.disk91.common.tools.exceptions.ITNotFoundException;
 import com.disk91.common.tools.exceptions.ITParseException;
 import com.disk91.common.tools.exceptions.ITRightException;
-import com.disk91.contacts.api.interfaces.PrivContactAbstractResponseItf;
 import com.disk91.contacts.api.interfaces.PrivContactCreationBody;
 import com.disk91.contacts.api.interfaces.PrivContactCreationResponseItf;
+import com.disk91.contacts.api.interfaces.PrivContactListResponseItf;
 import com.disk91.contacts.api.interfaces.PrivContactUpdateBody;
 import com.disk91.contacts.mdb.entities.PrivContact;
 import com.disk91.contacts.services.PrivContactsService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
-import io.swagger.v3.oas.annotations.media.ArraySchema;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
@@ -42,9 +41,6 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
-
-import java.util.ArrayList;
-import java.util.List;
 
 @Tag( name = "Contacts management", description = "CRUD operation on contacts" )
 @CrossOrigin
@@ -192,16 +188,20 @@ public class PrivContactsCrudApi {
 
 
     /**
-     * Get the list of contacts owned by the authenticated user.
+     * Get the paginated list of contacts owned by the authenticated user.
+     * Results are sorted by modification date descending.
+     * Page size is clamped to [1, 100]; defaults to page=0, size=25.
      */
     @Operation(
-            summary = "List contacts owned by the authenticated user.",
-            description = "Returns all contacts for which the requester is the owner. " +
+            summary = "List contacts owned by the authenticated user (paginated).",
+            description = "Returns a paginated list of contacts for which the requester is the owner. " +
                     "Personal data is decrypted and returned in full. " +
-                    "Returns empty array when no contacts are found.",
+                    "Results are sorted by modification date descending. " +
+                    "Returns 204 when no contacts exist.",
             responses = {
-                    @ApiResponse(responseCode = "200", description = "List of contacts",
-                            content = @Content(array = @ArraySchema(schema = @Schema(implementation = PrivContactAbstractResponseItf.class)))),
+                    @ApiResponse(responseCode = "200", description = "Paginated list of contacts",
+                            content = @Content(schema = @Schema(implementation = PrivContactListResponseItf.class))),
+                    @ApiResponse(responseCode = "204", description = "No contacts found"),
                     @ApiResponse(responseCode = "403", description = "Forbidden", content = @Content(schema = @Schema(implementation = ActionResult.class)))
             }
     )
@@ -213,14 +213,16 @@ public class PrivContactsCrudApi {
     @PreAuthorize("hasRole('ROLE_LOGIN_COMPLETE') and ( hasRole('ROLE_CONTACT_ADMIN') or hasRole('ROLE_CONTACT_USER') )")
     // ----------------------------------------------------------------------
     public ResponseEntity<?> getContacts(
-            HttpServletRequest request
+            HttpServletRequest request,
+            @Parameter(description = "Page index, 0-based", required = false) @RequestParam(defaultValue = "0") int page,
+            @Parameter(description = "Page size, max 100", required = false) @RequestParam(defaultValue = "25") int size
     ) {
         try {
             String requester = request.getUserPrincipal().getName();
-            List<PrivContactAbstractResponseItf> contacts = contactsService.listContacts(requester, request);
+            PrivContactListResponseItf contacts = contactsService.listContacts(requester, page, size, request);
             return new ResponseEntity<>(contacts, HttpStatus.OK);
         } catch (ITNotFoundException e) {
-            return new ResponseEntity<>(new ArrayList<>(), HttpStatus.OK);
+            return new ResponseEntity<>(HttpStatus.NO_CONTENT);
         } catch (ITRightException e) {
             return new ResponseEntity<>(ActionResult.FORBIDDEN(e.getMessage()), HttpStatus.FORBIDDEN);
         } catch (Exception e) {
