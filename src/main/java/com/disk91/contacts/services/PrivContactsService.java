@@ -462,6 +462,86 @@ public class PrivContactsService {
 
 
     // =====================================================================================================
+    // Get full contact detail
+    // =====================================================================================================
+
+    /**
+     * Get the full details of a contact by id.
+     * The contact must belong to at least one group visible to the requester.
+     * Personal data is fully decrypted.
+     *
+     * @param requester - login of the requester
+     * @param contactId - identifier of the contact to fetch
+     * @param req - http request for tracing
+     * @return full decrypted contact detail
+     * @throws ITNotFoundException - when the contact does not exist or is not visible to the requester
+     * @throws ITRightException - when the requester account cannot be resolved
+     */
+    public PrivContactDetailResponseItf getContact(
+            String requester,
+            String contactId,
+            HttpServletRequest req
+    ) throws ITNotFoundException, ITRightException {
+
+        // Load the contact, fail fast when not found
+        PrivContact contact = privContactRepository.findById(contactId)
+                .orElseThrow(() -> new ITNotFoundException("contacts-get-contact-not-found"));
+
+        // Resolve requester
+        User requestorUser = null;
+        try {
+            requestorUser = userCommon.getUser(requester);
+        } catch (ITNotFoundException e) {
+            throw new ITRightException("contacts-get-requester-not-found");
+        }
+
+        // Build the set of groups the requester can see (direct + sub-groups, with role check)
+        HashSet<String> allGroups = new HashSet<>();
+        for ( String groupId : requestorUser.getAllGroups(true, true, false) ) {
+            allGroups.add(groupId);
+            try {
+                GroupsList gl = groupsServices.getGroupsListByShortId(groupId);
+                for ( Group g : gl.getList() ) {
+                    allGroups.add(g.getShortId());
+                }
+            } catch (ITNotFoundException ignored) { }
+        }
+        HashSet<String> visibleGroups = new HashSet<>();
+        for ( String groupId : allGroups ) {
+            try {
+                userCommon.getUserWithRolesAndGroups(
+                        requestorUser.getLogin(),
+                        UsersRolesCache.StandardRoles.ROLE_CONTACT_ADMIN.getRoleName(),
+                        UsersRolesCache.StandardRoles.ROLE_CONTACT_USER.getRoleName(),
+                        groupId,
+                        false
+                );
+                visibleGroups.add(groupId);
+            } catch (ITNotFoundException | ITRightException ignored) { }
+        }
+        visibleGroups.add(requestorUser.getDefaultGroupId());
+
+        // Verify the contact is in at least one of the requester's visible groups
+        boolean visible = contact.getGroups().stream().anyMatch(visibleGroups::contains);
+        if ( !visible ) {
+            log.warn("[contacts] Requester {} tried to access contact {} not visible to them", requester, contactId);
+            throw new ITNotFoundException("contacts-get-contact-not-found");
+        }
+
+        // editable when owner + write or admin role
+        boolean canWrite = requestorUser.isInRole(UsersRolesCache.StandardRoles.ROLE_CONTACT_ADMIN)
+                        || requestorUser.isInRole(UsersRolesCache.StandardRoles.ROLE_CONTACT_WRITE);
+        boolean editable = canWrite && contact.getOwnerLogin().equals(requestorUser.getLogin());
+
+        // Decrypt all fields and build response
+        contact.setKeys(commonConfig.getEncryptionKey(), commonConfig.getApplicationKey());
+        PrivContactDetailResponseItf response = PrivContactDetailResponseItf.of(contact, editable);
+        contact.cleanKeys();
+
+        return response;
+    }
+
+    // =====================================================================================================
     // Hard delete contact
     // =====================================================================================================
 

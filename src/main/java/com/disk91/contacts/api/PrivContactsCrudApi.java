@@ -23,6 +23,7 @@ import com.disk91.common.tools.exceptions.ITParseException;
 import com.disk91.common.tools.exceptions.ITRightException;
 import com.disk91.contacts.api.interfaces.PrivContactCreationBody;
 import com.disk91.contacts.api.interfaces.PrivContactCreationResponseItf;
+import com.disk91.contacts.api.interfaces.PrivContactDetailResponseItf;
 import com.disk91.contacts.api.interfaces.PrivContactListResponseItf;
 import com.disk91.contacts.api.interfaces.PrivContactUpdateBody;
 import com.disk91.contacts.mdb.entities.PrivContact;
@@ -41,6 +42,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
+
+import java.util.ArrayList;
 
 @Tag( name = "Contacts management", description = "CRUD operation on contacts" )
 @CrossOrigin
@@ -188,6 +191,48 @@ public class PrivContactsCrudApi {
 
 
     /**
+     * Get the full details of a contact by its id.
+     * The contact must belong to at least one group the requester can access.
+     */
+    @Operation(
+            summary = "Get full details of a contact.",
+            description = "Return all decrypted fields of a contact identified by its id. " +
+                    "The contact must belong to at least one group visible to the requester. " +
+                    "Available to ROLE_CONTACT_USER, ROLE_CONTACT_WRITE, and ROLE_CONTACT_ADMIN.",
+            responses = {
+                    @ApiResponse(responseCode = "200", description = "Contact details",
+                            content = @Content(schema = @Schema(implementation = PrivContactDetailResponseItf.class))),
+                    @ApiResponse(responseCode = "403", description = "Forbidden", content = @Content(schema = @Schema(implementation = ActionResult.class))),
+                    @ApiResponse(responseCode = "404", description = "Contact not found or not visible", content = @Content(schema = @Schema(implementation = ActionResult.class)))
+            }
+    )
+    @RequestMapping(
+            value = "/{contactId}",
+            produces = "application/json",
+            method = RequestMethod.GET
+    )
+    @PreAuthorize("hasRole('ROLE_LOGIN_COMPLETE') and ( hasRole('ROLE_CONTACT_ADMIN') or hasRole('ROLE_CONTACT_WRITE') or hasRole('ROLE_CONTACT_USER') )")
+    // ----------------------------------------------------------------------
+    public ResponseEntity<?> getContactById(
+            HttpServletRequest request,
+            @Parameter(description = "Contact identifier", required = true) @PathVariable String contactId
+    ) {
+        try {
+            String requester = request.getUserPrincipal().getName();
+            PrivContactDetailResponseItf contact = contactsService.getContact(requester, contactId, request);
+            return new ResponseEntity<>(contact, HttpStatus.OK);
+        } catch (ITNotFoundException e) {
+            return new ResponseEntity<>(ActionResult.NOTFOUND(e.getMessage()), HttpStatus.NOT_FOUND);
+        } catch (ITRightException e) {
+            return new ResponseEntity<>(ActionResult.FORBIDDEN(e.getMessage()), HttpStatus.FORBIDDEN);
+        } catch (Exception e) {
+            log.error("[contacts] Unexpected error while getting contact {}: {}", contactId, e.getMessage(), e);
+            return new ResponseEntity<>(ActionResult.BADREQUEST("contacts-get-failed"), HttpStatus.BAD_REQUEST);
+        }
+    }
+
+
+    /**
      * Get the paginated list of contacts owned by the authenticated user.
      * Results are sorted by modification date descending.
      * Page size is clamped to [1, 100]; defaults to page=0, size=25.
@@ -201,7 +246,6 @@ public class PrivContactsCrudApi {
             responses = {
                     @ApiResponse(responseCode = "200", description = "Paginated list of contacts",
                             content = @Content(schema = @Schema(implementation = PrivContactListResponseItf.class))),
-                    @ApiResponse(responseCode = "204", description = "No contacts found"),
                     @ApiResponse(responseCode = "403", description = "Forbidden", content = @Content(schema = @Schema(implementation = ActionResult.class)))
             }
     )
@@ -222,7 +266,12 @@ public class PrivContactsCrudApi {
             PrivContactListResponseItf contacts = contactsService.listContacts(requester, page, size, request);
             return new ResponseEntity<>(contacts, HttpStatus.OK);
         } catch (ITNotFoundException e) {
-            return new ResponseEntity<>(HttpStatus.NO_CONTENT);
+            PrivContactListResponseItf contact = new PrivContactListResponseItf();
+            contact.setTotal(0);
+            contact.setPage(0);
+            contact.setSize(0);
+            contact.setContacts(new ArrayList<>());
+            return new ResponseEntity<>(contact, HttpStatus.OK);
         } catch (ITRightException e) {
             return new ResponseEntity<>(ActionResult.FORBIDDEN(e.getMessage()), HttpStatus.FORBIDDEN);
         } catch (Exception e) {
