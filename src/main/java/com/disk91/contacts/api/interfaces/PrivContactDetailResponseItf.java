@@ -77,8 +77,17 @@ public class PrivContactDetailResponseItf {
     @Schema(description = "VAT number", example = "FR12345678901", requiredMode = Schema.RequiredMode.NOT_REQUIRED)
     protected String vatNumber;
 
+    @Schema(description = "List of group shortIds the contact belongs to", requiredMode = Schema.RequiredMode.NOT_REQUIRED)
+    protected List<String> groups;
+
     @Schema(description = "Custom key/value fields attached to the contact (decrypted)", requiredMode = Schema.RequiredMode.NOT_REQUIRED)
     protected List<CustomField> customFields;
+
+    @Schema(description = "Contact creation date in ms since epoch", example = "1700000000000", requiredMode = Schema.RequiredMode.NOT_REQUIRED)
+    protected long creationDate;
+
+    @Schema(description = "Contact last modification date in ms since epoch", example = "1700000000000", requiredMode = Schema.RequiredMode.NOT_REQUIRED)
+    protected long modificationDate;
 
     @Schema(description = "True when the authenticated user owns this contact and holds ROLE_CONTACT_ADMIN or ROLE_CONTACT_WRITE", example = "true", requiredMode = Schema.RequiredMode.REQUIRED)
     protected boolean editable;
@@ -97,6 +106,9 @@ public class PrivContactDetailResponseItf {
     public static PrivContactDetailResponseItf of(PrivContact contact, boolean editable) {
         PrivContactDetailResponseItf r = new PrivContactDetailResponseItf();
         r.setContactId(contact.getId());
+        r.setGroups(contact.getGroups() != null ? new ArrayList<>(contact.getGroups()) : new ArrayList<>());
+        r.setCreationDate(contact.getCreationDate());
+        r.setModificationDate(contact.getModificationDate());
         r.setEditable(editable);
         r.setLanguage(contact.getLanguage() != null ? contact.getLanguage() : "");
 
@@ -180,8 +192,17 @@ public class PrivContactDetailResponseItf {
     public String getVatNumber() { return vatNumber; }
     public void setVatNumber(String vatNumber) { this.vatNumber = vatNumber; }
 
+    public List<String> getGroups() { return groups; }
+    public void setGroups(List<String> groups) { this.groups = groups; }
+
     public List<CustomField> getCustomFields() { return customFields; }
     public void setCustomFields(List<CustomField> customFields) { this.customFields = customFields; }
+
+    public long getCreationDate() { return creationDate; }
+    public void setCreationDate(long creationDate) { this.creationDate = creationDate; }
+
+    public long getModificationDate() { return modificationDate; }
+    public void setModificationDate(long modificationDate) { this.modificationDate = modificationDate; }
 
     public boolean isEditable() { return editable; }
     public void setEditable(boolean editable) { this.editable = editable; }

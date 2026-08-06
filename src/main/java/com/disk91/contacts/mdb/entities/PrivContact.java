@@ -197,7 +197,7 @@ public class PrivContact implements CloneableObject<PrivContact> {
         if ( this.getCustomFields() == null) throw new ITNotFoundException();
         for ( CustomField cf : this.getCustomFields() ) {
             if ( cf.getName().compareTo(name) == 0 ) {
-                if ( isEncryptedCustomField(name) ) {
+                if ( !isEncryptedCustomField(name) ) {
                     return cf.getValue();
                 } else {
                     return EncryptionHelper.decrypt(cf.getValue(), IV, HexCodingTools.bytesToHex(this.getEncryptionKey()));
@@ -232,7 +232,7 @@ public class PrivContact implements CloneableObject<PrivContact> {
             for (CustomField cf : this.getCustomFields()) {
                 if (cf.getName().compareTo(name) == 0) {
                     // found, update it or remove it
-                    if ( isEncryptedCustomField(name) ) {
+                    if ( !isEncryptedCustomField(name) ) {
                         cf.setValue(value);
                     } else {
                         cf.setValue(EncryptionHelper.encrypt(value, IV, HexCodingTools.bytesToHex(this.getEncryptionKey())));
@@ -243,7 +243,7 @@ public class PrivContact implements CloneableObject<PrivContact> {
             // not found, add it
             CustomField cf = new CustomField();
             cf.setName(name);
-            if ( isEncryptedCustomField(name) ) {
+            if ( !isEncryptedCustomField(name) ) {
                 cf.setValue(value);
             } else {
                 cf.setValue(EncryptionHelper.encrypt(value, IV, HexCodingTools.bytesToHex(this.getEncryptionKey())));
