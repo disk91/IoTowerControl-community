@@ -664,5 +664,8 @@ public class PrivContactsService {
         return privContactRepository.findById(id).orElseThrow(() -> new ITNotFoundException("contacts-contact-not-found"));
     }
 
+    public List<PrivContact> getContactsByGroup(String groupId) {
+        return privContactRepository.findByGroupsMembership(new ArrayList<>(List.of(groupId)));
+    }
 
 }
