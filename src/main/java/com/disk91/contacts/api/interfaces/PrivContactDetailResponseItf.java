@@ -59,6 +59,9 @@ public class PrivContactDetailResponseItf {
     @Schema(description = "Language preference (2x2 ISO code)", example = "fr-fr", requiredMode = Schema.RequiredMode.NOT_REQUIRED)
     protected String language;
 
+    @Schema(description = "Timezone, IANA timezone name", example = "CET", requiredMode = Schema.RequiredMode.NOT_REQUIRED)
+    protected String timeZone;
+
     @Schema(description = "Company name", example = "Acme Corp", requiredMode = Schema.RequiredMode.NOT_REQUIRED)
     protected String companyName;
 
@@ -111,6 +114,7 @@ public class PrivContactDetailResponseItf {
         r.setModificationDate(contact.getModificationDate());
         r.setEditable(editable);
         r.setLanguage(contact.getLanguage() != null ? contact.getLanguage() : "");
+        r.setTimeZone(contact.getTimeZone() != null ? contact.getTimeZone() : "");
 
         // Decrypt personal identity fields
         try { r.setFirstName(contact.getEncFirstName()); } catch (ITParseException ignored) { r.setFirstName(""); }
@@ -173,6 +177,9 @@ public class PrivContactDetailResponseItf {
 
     public String getLanguage() { return language; }
     public void setLanguage(String language) { this.language = language; }
+
+    public String getTimeZone() { return timeZone; }
+    public void setTimeZone(String timeZone) { this.timeZone = timeZone; }
 
     public String getCompanyName() { return companyName; }
     public void setCompanyName(String companyName) { this.companyName = companyName; }

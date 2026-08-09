@@ -209,6 +209,9 @@ public class PrivContactsService {
         if ( body.getLanguage() != null && !body.getLanguage().isBlank() ) {
             contact.setLanguage(body.getLanguage());
         }
+        if ( body.getTimeZone() != null && !body.getTimeZone().isBlank() ) {
+            contact.setTimeZone(body.getTimeZone());
+        }
 
         // Attach valid custom fields
         if ( body.getCustomFields() != null ) {
@@ -300,6 +303,7 @@ public class PrivContactsService {
         if ( body.getPushAddress() != null ) contact.setEncPushAddress(body.getPushAddress().trim());
         if ( body.getGender()      != null ) contact.setEncGender(body.getGender());
         if ( body.getLanguage()    != null ) contact.setLanguage(body.getLanguage());
+        if ( body.getTimeZone()    != null ) contact.setTimeZone(body.getTimeZone());
         if ( body.getCompanyName() != null ) contact.setEncCompanyName(body.getCompanyName());
         if ( body.getAddress()     != null ) contact.setEncAddress(body.getAddress());
         if ( body.getCity()        != null ) contact.setEncCity(body.getCity());
@@ -651,6 +655,14 @@ public class PrivContactsService {
     }
 
 
+
+    // =====================================================================================================
+    // Internal API
+    // =====================================================================================================
+
+    public PrivContact getOneContact(String id) throws ITNotFoundException {
+        return privContactRepository.findById(id).orElseThrow(() -> new ITNotFoundException("contacts-contact-not-found"));
+    }
 
 
 }

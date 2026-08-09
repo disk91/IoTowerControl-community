@@ -91,6 +91,9 @@ public class PrivContact implements CloneableObject<PrivContact> {
     // language to be used for the user, 2x2 letters country code (fr-fr)
     protected String language;
 
+    // IANA timezone name (e.g. CET, Europe/Paris)
+    protected String timeZone;
+
     // User Alerts preferences
     protected PrivContactAlertPreference alertPreference;
 
@@ -166,6 +169,7 @@ public class PrivContact implements CloneableObject<PrivContact> {
         contact.setEncCountryCode("");
         contact.setEncVatNumber("");
         contact.setLanguage("");
+        contact.setTimeZone("");
 
         contact.setCustomFields(new ArrayList<>());
 
@@ -552,6 +556,7 @@ public class PrivContact implements CloneableObject<PrivContact> {
         u.setSalt(_salt);
 
         u.setLanguage(this.language);
+        u.setTimeZone(this.timeZone);
         u.setAlertPreference(this.alertPreference.clone());
         u.setGender(this.gender);
         u.setFirstName(this.firstName);
@@ -669,6 +674,14 @@ public class PrivContact implements CloneableObject<PrivContact> {
 
     public void setLanguage(String language) {
         this.language = language;
+    }
+
+    public String getTimeZone() {
+        return timeZone;
+    }
+
+    public void setTimeZone(String timeZone) {
+        this.timeZone = timeZone;
     }
 
     public PrivContactAlertPreference getAlertPreference() {

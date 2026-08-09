@@ -83,6 +83,13 @@ public class PrivContactUpdateBody {
     protected String language;
 
     @Schema(
+            description = "Timezone, IANA timezone name. Null = no change, empty = clear.",
+            example = "CET",
+            requiredMode = Schema.RequiredMode.NOT_REQUIRED
+    )
+    protected String timeZone;
+
+    @Schema(
             description = "Company name. Null = no change, empty = clear.",
             example = "Acme Corp",
             requiredMode = Schema.RequiredMode.NOT_REQUIRED
@@ -164,6 +171,9 @@ public class PrivContactUpdateBody {
 
     public String getLanguage() { return language; }
     public void setLanguage(String language) { this.language = language; }
+
+    public String getTimeZone() { return timeZone; }
+    public void setTimeZone(String timeZone) { this.timeZone = timeZone; }
 
     public String getCompanyName() { return companyName; }
     public void setCompanyName(String companyName) { this.companyName = companyName; }
