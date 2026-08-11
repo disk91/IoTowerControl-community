@@ -668,4 +668,13 @@ public class PrivContactsService {
         return privContactRepository.findByGroupsMembership(new ArrayList<>(List.of(groupId)));
     }
 
+    public List<PrivContact> getContactsByOwnerAndPhoneHash(String ownerLogin, String phoneHash) {
+        return privContactRepository.findByOwnerLoginAndPhoneHash(ownerLogin, phoneHash);
+    }
+
+    public void save(PrivContact contact) {
+        privContactRepository.save(contact);
+    }
+
+
 }

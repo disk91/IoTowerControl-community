@@ -59,4 +59,12 @@ public interface PrivContactRepository extends MongoRepository<PrivContact,Strin
     public Page<PrivContact> findByGroupsMembership(List<String> groupShortIds, Pageable pageable);
 
 
+    /**
+     * Returns the list of contacts that belong to the user and have a phone number matching the one provided.
+     * @param ownerLogin - login hash of the owner
+     * @param phoneHash - hash of the phone number
+     * @return list of contacts matching the criteria
+     */
+    public List<PrivContact> findByOwnerLoginAndPhoneHash(String ownerLogin, String phoneHash);
+
 }

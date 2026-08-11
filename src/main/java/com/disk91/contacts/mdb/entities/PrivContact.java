@@ -301,6 +301,9 @@ public class PrivContact implements CloneableObject<PrivContact> {
         if ( this.salt == null || this.salt.length == 0 ) {
             this.salt = HexCodingTools.getByteArrayFromHexString(HexCodingTools.getRandomHexString(32));
         }
+        if ( this.serverKey == null || this.applicationKey == null ) {
+            throw new ITParseException("contacts-missing-encryption-keys");
+        }
         byte[] serverKey = HexCodingTools.getByteArrayFromHexString(this.serverKey);
         byte[] applicationKey = HexCodingTools.getByteArrayFromHexString(this.applicationKey);
         if ( serverKey.length != 16 || applicationKey.length != 16 || this.salt.length != 16) {
@@ -418,10 +421,6 @@ public class PrivContact implements CloneableObject<PrivContact> {
         return EncryptionHelper.decrypt(this.getLastName(), IV, HexCodingTools.bytesToHex(this.getEncryptionKey()));
     }
 
-    public String getEncPhone() throws ITParseException {
-        return EncryptionHelper.decrypt(this.getPhoneNumber(), IV, HexCodingTools.bytesToHex(this.getEncryptionKey()));
-    }
-
     public String getEncAddress() throws ITParseException {
         return EncryptionHelper.decrypt(this.getAddress(), IV, HexCodingTools.bytesToHex(this.getEncryptionKey()));
     }
@@ -440,34 +439,37 @@ public class PrivContact implements CloneableObject<PrivContact> {
 
 
     public void setEncGender(String _value)  throws ITParseException {
+        if ( _value == null ) _value = "";
         this.setGender(EncryptionHelper.encrypt(_value, IV, HexCodingTools.bytesToHex(this.getEncryptionKey())));
     }
 
     public void setEncFirstName(String _value)  throws ITParseException {
+        if ( _value == null ) _value = "";
         this.setFirstName(EncryptionHelper.encrypt(_value, IV, HexCodingTools.bytesToHex(this.getEncryptionKey())));
     }
 
     public void setEncLastName(String _value)  throws ITParseException {
+        if ( _value == null ) _value = "";
         this.setLastName(EncryptionHelper.encrypt(_value, IV, HexCodingTools.bytesToHex(this.getEncryptionKey())));
     }
 
-    public void setEncPhone(String _value)  throws ITParseException {
-        this.setPhoneNumber(EncryptionHelper.encrypt(_value, IV, HexCodingTools.bytesToHex(this.getEncryptionKey())));
-    }
-
     public void setEncAddress(String _value)  throws ITParseException {
+        if ( _value == null ) _value = "";
         this.setAddress(EncryptionHelper.encrypt(_value, IV, HexCodingTools.bytesToHex(this.getEncryptionKey())));
     }
 
     public void setEncCity(String _value)  throws ITParseException {
+        if ( _value == null ) _value = "";
         this.setCity(EncryptionHelper.encrypt(_value, IV, HexCodingTools.bytesToHex(this.getEncryptionKey())));
     }
 
     public void setEncZipCode(String _value)  throws ITParseException {
+        if ( _value == null ) _value = "";
         this.setZipCode(EncryptionHelper.encrypt(_value, IV, HexCodingTools.bytesToHex(this.getEncryptionKey())));
     }
 
     public void setEncCountryCode(String _value)  throws ITParseException {
+        if ( _value == null ) _value = "";
         this.setCountryCode(EncryptionHelper.encrypt(_value, IV, HexCodingTools.bytesToHex(this.getEncryptionKey())));
     }
 
@@ -490,10 +492,12 @@ public class PrivContact implements CloneableObject<PrivContact> {
 
 
     public void setEncCompanyName(String _value)  throws ITParseException {
+        if ( _value == null ) _value = "";
         this.setCompanyName(EncryptionHelper.encrypt(_value, IV, HexCodingTools.bytesToHex(this.getEncryptionKey())));
     }
 
     public void setEncVatNumber(String _value)  throws ITParseException {
+        if ( _value == null ) _value = "";
         this.setVatNumber(EncryptionHelper.encrypt(_value, IV, HexCodingTools.bytesToHex(this.getEncryptionKey())));
     }
 
