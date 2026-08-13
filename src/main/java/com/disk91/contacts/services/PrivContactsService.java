@@ -672,6 +672,10 @@ public class PrivContactsService {
         return privContactRepository.findByOwnerLoginAndPhoneHash(ownerLogin, phoneHash);
     }
 
+    public List<PrivContact> getContactsByOwner(String ownerLogin) {
+        return privContactRepository.findPrivContactsByOwnerLogin(ownerLogin);
+    }
+
     public void save(PrivContact contact) {
         privContactRepository.save(contact);
     }
