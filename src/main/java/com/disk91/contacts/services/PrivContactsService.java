@@ -676,8 +676,8 @@ public class PrivContactsService {
         return privContactRepository.findPrivContactsByOwnerLogin(ownerLogin);
     }
 
-    public void save(PrivContact contact) {
-        privContactRepository.save(contact);
+    public PrivContact save(PrivContact contact) {
+        return privContactRepository.save(contact);
     }
 
 

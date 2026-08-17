@@ -237,9 +237,9 @@ public class PrivContact implements CloneableObject<PrivContact> {
                 if (cf.getName().compareTo(name) == 0) {
                     // found, update it or remove it
                     if ( !isEncryptedCustomField(name) ) {
-                        cf.setValue(value);
+                        cf.setValue(value.trim());
                     } else {
-                        cf.setValue(EncryptionHelper.encrypt(value, IV, HexCodingTools.bytesToHex(this.getEncryptionKey())));
+                        cf.setValue(EncryptionHelper.encrypt(value.trim(), IV, HexCodingTools.bytesToHex(this.getEncryptionKey())));
                     }
                     return;
                 }
@@ -248,9 +248,9 @@ public class PrivContact implements CloneableObject<PrivContact> {
             CustomField cf = new CustomField();
             cf.setName(name);
             if ( !isEncryptedCustomField(name) ) {
-                cf.setValue(value);
+                cf.setValue(value.trim());
             } else {
-                cf.setValue(EncryptionHelper.encrypt(value, IV, HexCodingTools.bytesToHex(this.getEncryptionKey())));
+                cf.setValue(EncryptionHelper.encrypt(value.trim(), IV, HexCodingTools.bytesToHex(this.getEncryptionKey())));
             }
             this.getCustomFields().add(cf);
         }
@@ -359,7 +359,7 @@ public class PrivContact implements CloneableObject<PrivContact> {
      */
     public void setEncEmail(String _email)  throws ITParseException {
         if ( _email == null ) _email = "";
-        this.email = EncryptionHelper.encrypt(_email, IV, HexCodingTools.bytesToHex(this.getEncryptionKey()));
+        this.email = EncryptionHelper.encrypt(_email.trim(), IV, HexCodingTools.bytesToHex(this.getEncryptionKey()));
         this.emailHash = hashString(_email);
     }
 
@@ -381,7 +381,7 @@ public class PrivContact implements CloneableObject<PrivContact> {
      */
     public void setEncPushAddress(String _pushAddress)  throws ITParseException {
         if ( _pushAddress == null ) _pushAddress = "";
-        this.pushAddress = EncryptionHelper.encrypt(_pushAddress, IV, HexCodingTools.bytesToHex(this.getEncryptionKey()));
+        this.pushAddress = EncryptionHelper.encrypt(_pushAddress.trim(), IV, HexCodingTools.bytesToHex(this.getEncryptionKey()));
     }
 
     // --- phone number
@@ -399,8 +399,8 @@ public class PrivContact implements CloneableObject<PrivContact> {
      */
     public void setEncPhoneNumber(String _phoneNumber)  throws ITParseException {
         if ( _phoneNumber == null ) _phoneNumber = "";
-        this.phoneNumber = EncryptionHelper.encrypt(_phoneNumber, IV, HexCodingTools.bytesToHex(this.getEncryptionKey()));
-        this.phoneHash = hashString(_phoneNumber);
+        this.phoneNumber = EncryptionHelper.encrypt(_phoneNumber.trim(), IV, HexCodingTools.bytesToHex(this.getEncryptionKey()));
+        this.phoneHash = hashString(_phoneNumber.trim());
     }
 
 
@@ -440,37 +440,37 @@ public class PrivContact implements CloneableObject<PrivContact> {
 
     public void setEncGender(String _value)  throws ITParseException {
         if ( _value == null ) _value = "";
-        this.setGender(EncryptionHelper.encrypt(_value, IV, HexCodingTools.bytesToHex(this.getEncryptionKey())));
+        this.setGender(EncryptionHelper.encrypt(_value.trim(), IV, HexCodingTools.bytesToHex(this.getEncryptionKey())));
     }
 
     public void setEncFirstName(String _value)  throws ITParseException {
         if ( _value == null ) _value = "";
-        this.setFirstName(EncryptionHelper.encrypt(_value, IV, HexCodingTools.bytesToHex(this.getEncryptionKey())));
+        this.setFirstName(EncryptionHelper.encrypt(_value.trim(), IV, HexCodingTools.bytesToHex(this.getEncryptionKey())));
     }
 
     public void setEncLastName(String _value)  throws ITParseException {
         if ( _value == null ) _value = "";
-        this.setLastName(EncryptionHelper.encrypt(_value, IV, HexCodingTools.bytesToHex(this.getEncryptionKey())));
+        this.setLastName(EncryptionHelper.encrypt(_value.trim(), IV, HexCodingTools.bytesToHex(this.getEncryptionKey())));
     }
 
     public void setEncAddress(String _value)  throws ITParseException {
         if ( _value == null ) _value = "";
-        this.setAddress(EncryptionHelper.encrypt(_value, IV, HexCodingTools.bytesToHex(this.getEncryptionKey())));
+        this.setAddress(EncryptionHelper.encrypt(_value.trim(), IV, HexCodingTools.bytesToHex(this.getEncryptionKey())));
     }
 
     public void setEncCity(String _value)  throws ITParseException {
         if ( _value == null ) _value = "";
-        this.setCity(EncryptionHelper.encrypt(_value, IV, HexCodingTools.bytesToHex(this.getEncryptionKey())));
+        this.setCity(EncryptionHelper.encrypt(_value.trim(), IV, HexCodingTools.bytesToHex(this.getEncryptionKey())));
     }
 
     public void setEncZipCode(String _value)  throws ITParseException {
         if ( _value == null ) _value = "";
-        this.setZipCode(EncryptionHelper.encrypt(_value, IV, HexCodingTools.bytesToHex(this.getEncryptionKey())));
+        this.setZipCode(EncryptionHelper.encrypt(_value.trim(), IV, HexCodingTools.bytesToHex(this.getEncryptionKey())));
     }
 
     public void setEncCountryCode(String _value)  throws ITParseException {
         if ( _value == null ) _value = "";
-        this.setCountryCode(EncryptionHelper.encrypt(_value, IV, HexCodingTools.bytesToHex(this.getEncryptionKey())));
+        this.setCountryCode(EncryptionHelper.encrypt(_value.trim(), IV, HexCodingTools.bytesToHex(this.getEncryptionKey())));
     }
 
 
@@ -493,12 +493,12 @@ public class PrivContact implements CloneableObject<PrivContact> {
 
     public void setEncCompanyName(String _value)  throws ITParseException {
         if ( _value == null ) _value = "";
-        this.setCompanyName(EncryptionHelper.encrypt(_value, IV, HexCodingTools.bytesToHex(this.getEncryptionKey())));
+        this.setCompanyName(EncryptionHelper.encrypt(_value.trim(), IV, HexCodingTools.bytesToHex(this.getEncryptionKey())));
     }
 
     public void setEncVatNumber(String _value)  throws ITParseException {
         if ( _value == null ) _value = "";
-        this.setVatNumber(EncryptionHelper.encrypt(_value, IV, HexCodingTools.bytesToHex(this.getEncryptionKey())));
+        this.setVatNumber(EncryptionHelper.encrypt(_value.trim(), IV, HexCodingTools.bytesToHex(this.getEncryptionKey())));
     }
 
     // ================================================================================================
