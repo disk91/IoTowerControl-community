@@ -680,5 +680,8 @@ public class PrivContactsService {
         return privContactRepository.save(contact);
     }
 
+    public void delete(PrivContact contact) {
+        privContactRepository.delete(contact);
+    }
 
 }
