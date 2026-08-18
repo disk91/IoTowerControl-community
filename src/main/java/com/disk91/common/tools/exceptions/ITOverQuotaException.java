@@ -19,10 +19,13 @@
  */
 package com.disk91.common.tools.exceptions;
 
+import java.io.Serial;
+
 public class ITOverQuotaException extends Exception {
+    @Serial
     private static final long serialVersionUID = 1L;
     public ITOverQuotaException() {
-        super("over quota / rate");
+        super("common-over-quota-or-rate");
     }
     public ITOverQuotaException(String errorMessage) {
         super(errorMessage);
