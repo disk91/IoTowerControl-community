@@ -186,7 +186,7 @@ public class PrivContact implements CloneableObject<PrivContact> {
     // Custom Fields
 
     public static boolean isEncryptedCustomField(String name) {
-        return !( name.startsWith("clear_") || name.startsWith("cbasic_"));
+        return !( name.startsWith("clear_") || name.startsWith("cbasic_") || name.startsWith("chide_") );
     }
 
 
