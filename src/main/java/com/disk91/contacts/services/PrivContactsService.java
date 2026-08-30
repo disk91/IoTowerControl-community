@@ -676,6 +676,11 @@ public class PrivContactsService {
         return privContactRepository.findPrivContactsByOwnerLogin(ownerLogin);
     }
 
+    public List<PrivContact> getContactsByCutomFieldNameAndValue(String customFieldName, String customFieldValue) {
+        return privContactRepository.findPrivContactsByCustomFieldNameAndValue(customFieldName, customFieldValue);
+    }
+
+
     public PrivContact save(PrivContact contact) {
         return privContactRepository.save(contact);
     }

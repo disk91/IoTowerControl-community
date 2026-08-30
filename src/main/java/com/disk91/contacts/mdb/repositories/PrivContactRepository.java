@@ -19,6 +19,7 @@
 package com.disk91.contacts.mdb.repositories;
 
 import com.disk91.contacts.mdb.entities.PrivContact;
+import com.disk91.users.mdb.entities.User;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.mongodb.repository.MongoRepository;
@@ -66,5 +67,17 @@ public interface PrivContactRepository extends MongoRepository<PrivContact,Strin
      * @return list of contacts matching the criteria
      */
     public List<PrivContact> findByOwnerLoginAndPhoneHash(String ownerLogin, String phoneHash);
+
+    /**
+     * Returns the list of contacts for which the custom field contains the specified key and value.
+     * This only works with custom fields that store plaintext values, unless the value has been re-encrypted before being sent.
+     *
+     * @param customFieldName
+     * @param customFieldValue
+     * @return
+     */
+    @Query("{ 'customFields': { $elemMatch: { 'name': ?0, 'value': ?1 } } }")
+    public List<PrivContact> findPrivContactsByCustomFieldNameAndValue(String customFieldName, String customFieldValue);
+
 
 }
