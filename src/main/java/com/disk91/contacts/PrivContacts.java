@@ -28,7 +28,7 @@ import org.springframework.stereotype.Component;
 public class PrivContacts {
 
     /**
-     * This class init the Contcats specific components
+     * This class init the Contacts specific components
      *
      */
 
