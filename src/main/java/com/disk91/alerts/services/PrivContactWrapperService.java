@@ -18,6 +18,7 @@
 package com.disk91.alerts.services;
 
 import com.disk91.alerts.interfaces.ContactTarget;
+import com.disk91.common.config.CommonConfig;
 import com.disk91.common.services.PrivCaptchaService;
 import com.disk91.common.tools.exceptions.ITNotFoundException;
 import com.disk91.common.tools.exceptions.ITParseException;
@@ -46,6 +47,9 @@ public class PrivContactWrapperService {
 
     @Autowired
     protected PrivContactsService  privContactsService;
+
+    @Autowired
+    protected CommonConfig commonConfig;
 
     @PostConstruct
     private void initPrivContactWrapperService() {
@@ -79,7 +83,8 @@ public class PrivContactWrapperService {
             String contactId = group.substring("ctc_".length());
             try {
                 PrivContact contact = privContactsService.getOneContact(contactId);
-                return new ContactTarget(
+                contact.setKeys(commonConfig.getEncryptionKey(), commonConfig.getApplicationKey());
+                ContactTarget c = new ContactTarget(
                         group,
                         null,
                         contact.getLanguage(),
@@ -93,6 +98,8 @@ public class PrivContactWrapperService {
                         safeString(contact::getEncPhoneNumber),
                         safeString(contact::getEncPushAddress)
                         );
+                contact.cleanKeys();
+                return c;
             } catch (ITNotFoundException x) {
                 return null;
             }
@@ -111,6 +118,7 @@ public class PrivContactWrapperService {
         ArrayList<ContactTarget> targets = new ArrayList<>();
         if ( contacts != null) {
             for (PrivContact contact : contacts) {
+                contact.setKeys(commonConfig.getEncryptionKey(), commonConfig.getApplicationKey());
                 targets.add(new ContactTarget(
                         group,
                         null,
@@ -125,6 +133,7 @@ public class PrivContactWrapperService {
                         safeString(contact::getEncPhoneNumber),
                         safeString(contact::getEncPushAddress)
                 ));
+                contact.cleanKeys();
             }
         }
         return targets;
