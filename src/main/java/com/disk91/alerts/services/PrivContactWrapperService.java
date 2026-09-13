@@ -120,7 +120,7 @@ public class PrivContactWrapperService {
             for (PrivContact contact : contacts) {
                 contact.setKeys(commonConfig.getEncryptionKey(), commonConfig.getApplicationKey());
                 targets.add(new ContactTarget(
-                        group,
+                        "ctc_" + contact.getId(),
                         null,
                         contact.getLanguage(),
                         contact.getAlertPreference(),
