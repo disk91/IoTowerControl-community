@@ -75,8 +75,7 @@ public class PrivContactWrapperService {
         }
     }
 
-
-
+    
     /**
      * From a contact ID passed as a parameter, we retrieve the information needed to generate the alert and store it in a contact target record.
      * This function does not perform any permission checks. Permission validation must be handled upstream.
@@ -93,8 +92,14 @@ public class PrivContactWrapperService {
                 // search for the associated user if exists
                 User u = null;
                 ContactTarget c = null;
+                // search if the contact is a registered user email / phone number
                 try {
-                    if (contact.getPhoneNumber() != null || !contact.getPhoneNumber().isEmpty()) {
+                    if (contact.getEmail() != null && !contact.getEmail().isEmpty()) {
+                        u = userCommon.getUser(contact.getEmailHash());
+                    }
+                } catch (ITNotFoundException ignored) {}
+                try {
+                    if ( u == null && contact.getPhoneNumber() != null && !contact.getPhoneNumber().isEmpty()) {
                         List<User> users = userCommon.getUsersWithPhoneNumber(contact.getEncPhoneNumber());
                         if (users != null && users.size() == 1) {
                             u = users.getFirst();
