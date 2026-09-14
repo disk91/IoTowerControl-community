@@ -20,6 +20,7 @@ package com.disk91.alerts.services;
 import com.disk91.alerts.interfaces.ContactTarget;
 import com.disk91.common.config.CommonConfig;
 import com.disk91.common.services.PrivCaptchaService;
+import com.disk91.common.tools.Tools;
 import com.disk91.common.tools.exceptions.ITNotFoundException;
 import com.disk91.common.tools.exceptions.ITParseException;
 import com.disk91.contacts.mdb.entities.PrivContact;
@@ -75,7 +76,7 @@ public class PrivContactWrapperService {
         }
     }
 
-    
+
     /**
      * From a contact ID passed as a parameter, we retrieve the information needed to generate the alert and store it in a contact target record.
      * This function does not perform any permission checks. Permission validation must be handled upstream.
@@ -108,6 +109,8 @@ public class PrivContactWrapperService {
                 } catch (ITParseException ignored) {}
                 if ( u == null ) {
                     // no matching user
+ log.info(Tools.inBlue("[contact][alert] no user found for "+group+" add contact with phone "+safeString(contact::getEncPhoneNumber)+" to target list"));
+
                     c = new ContactTarget(
                             group,
                             null,
@@ -124,6 +127,8 @@ public class PrivContactWrapperService {
                     );
                 } else {
                     // found a matching user
+log.info(Tools.inBlue("[contact][alert] found user "+u.getLogin()+" for "+group+" add contact with phone "+safeString(contact::getEncPhoneNumber)+" to target list"));
+
                     c = new ContactTarget(
                             u.getLogin(),
                             null,
