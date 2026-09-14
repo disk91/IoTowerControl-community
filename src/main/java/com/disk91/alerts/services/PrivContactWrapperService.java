@@ -25,6 +25,8 @@ import com.disk91.common.tools.exceptions.ITParseException;
 import com.disk91.contacts.mdb.entities.PrivContact;
 import com.disk91.contacts.services.PrivContactsService;
 import com.disk91.users.config.UsersConfig;
+import com.disk91.users.mdb.entities.User;
+import com.disk91.users.services.UserCommon;
 import jakarta.annotation.PostConstruct;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -50,6 +52,9 @@ public class PrivContactWrapperService {
 
     @Autowired
     protected CommonConfig commonConfig;
+
+    @Autowired
+    protected UserCommon userCommon;
 
     @PostConstruct
     private void initPrivContactWrapperService() {
@@ -84,20 +89,51 @@ public class PrivContactWrapperService {
             try {
                 PrivContact contact = privContactsService.getOneContact(contactId);
                 contact.setKeys(commonConfig.getEncryptionKey(), commonConfig.getApplicationKey());
-                ContactTarget c = new ContactTarget(
-                        group,
-                        null,
-                        contact.getLanguage(),
-                        contact.getAlertPreference(),
-                        true,
-                        safeString(contact::getEncFirstName),
-                        safeString(contact::getEncLastName),
-                        safeString(contact::getEncGender),
-                        contact.getTimeZone(),
-                        safeString(contact::getEncEmail),
-                        safeString(contact::getEncPhoneNumber),
-                        safeString(contact::getEncPushAddress)
-                        );
+
+                // search for the associated user if exists
+                User u = null;
+                ContactTarget c = null;
+                try {
+                    if (contact.getPhoneNumber() != null || !contact.getPhoneNumber().isEmpty()) {
+                        List<User> users = userCommon.getUsersWithPhoneNumber(contact.getEncPhoneNumber());
+                        if (users != null && users.size() == 1) {
+                            u = users.getFirst();
+                        }
+                    }
+                } catch (ITParseException ignored) {}
+                if ( u == null ) {
+                    // no matching user
+                    c = new ContactTarget(
+                            group,
+                            null,
+                            contact.getLanguage(),
+                            contact.getAlertPreference(),
+                            true,
+                            safeString(contact::getEncFirstName),
+                            safeString(contact::getEncLastName),
+                            safeString(contact::getEncGender),
+                            contact.getTimeZone(),
+                            safeString(contact::getEncEmail),
+                            safeString(contact::getEncPhoneNumber),
+                            safeString(contact::getEncPushAddress)
+                    );
+                } else {
+                    // found a matching user
+                    c = new ContactTarget(
+                            u.getLogin(),
+                            null,
+                            u.getLanguage(),
+                            u.getAlertPreference(),
+                            true,
+                            safeString(u::getEncProfileFirstName),
+                            safeString(u::getEncProfileLastName),
+                            safeString(u::getEncProfileGender),
+                            safeString(u::getEncProfileTimezone),
+                            safeString(u::getEncEmail),
+                            safeString(u::getEncProfilePhone),
+                            safeString(u::getEncPushAddress)
+                    );
+                }
                 contact.cleanKeys();
                 return c;
             } catch (ITNotFoundException x) {
