@@ -84,7 +84,7 @@ public class PrivContactWrapperService {
      * @return
      */
     public ContactTarget getTargetFromContact(String group) {
-        if ( group.startsWith("ctc_")) {
+        if ( group.startsWith("ctc_") || group.startsWith("ctu_")) {
             String contactId = group.substring("ctc_".length());
             try {
                 PrivContact contact = privContactsService.getOneContact(contactId);
@@ -94,19 +94,24 @@ public class PrivContactWrapperService {
                 User u = null;
                 ContactTarget c = null;
                 // search if the contact is a registered user email / phone number
-                try {
-                    if (contact.getEmail() != null && !contact.getEmail().isEmpty()) {
-                        u = userCommon.getUser(contact.getEmailHash());
-                    }
-                } catch (ITNotFoundException ignored) {}
-                try {
-                    if ( u == null && contact.getPhoneNumber() != null && !contact.getPhoneNumber().isEmpty()) {
-                        List<User> users = userCommon.getUsersWithPhoneNumber(contact.getEncPhoneNumber());
-                        if (users != null && users.size() == 1) {
-                            u = users.getFirst();
+                // This is only for the ctu type of users
+                if ( group.startsWith("ctu_") ) {
+                    try {
+                        if (contact.getEmail() != null && !contact.getEmail().isEmpty()) {
+                            u = userCommon.getUser(contact.getEmailHash());
                         }
+                    } catch (ITNotFoundException ignored) {
                     }
-                } catch (ITParseException ignored) {}
+                    try {
+                        if (u == null && contact.getPhoneNumber() != null && !contact.getPhoneNumber().isEmpty()) {
+                            List<User> users = userCommon.getUsersWithPhoneNumber(contact.getEncPhoneNumber());
+                            if (users != null && users.size() == 1) {
+                                u = users.getFirst();
+                            }
+                        }
+                    } catch (ITParseException ignored) {
+                    }
+                }
                 if ( u == null ) {
                     // no matching user
  log.info(Tools.inBlue("[contact][alert] no user found for "+group+" add contact with phone "+safeString(contact::getEncPhoneNumber)+" to target list"));
