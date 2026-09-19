@@ -136,7 +136,7 @@ public class PrivContactWrapperService {
                 } else {
                     // found a matching user
 log.info(Tools.inBlue("[contact][alert] found user "+u.getLogin()+" for "+group+" add contact with phone "+safeString(contact::getEncPhoneNumber)+" to target list"));
-
+                    u.setKeys(commonConfig.getEncryptionKey(), commonConfig.getApplicationKey());
                     c = new ContactTarget(
                             u.getLogin(),
                             null,
@@ -151,6 +151,7 @@ log.info(Tools.inBlue("[contact][alert] found user "+u.getLogin()+" for "+group+
                             safeString(u::getEncProfilePhone),
                             safeString(u::getEncPushAddress)
                     );
+                    u.cleanKeys();
                 }
                 contact.cleanKeys();
                 return c;
