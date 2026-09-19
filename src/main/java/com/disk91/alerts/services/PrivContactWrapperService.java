@@ -114,8 +114,11 @@ public class PrivContactWrapperService {
                 }
                 if ( u == null ) {
                     // no matching user
- log.info(Tools.inBlue("[contact][alert] no user found for "+group+" add contact with phone "+safeString(contact::getEncPhoneNumber)+" to target list"));
-
+  try {
+           log.info(Tools.inBlue("[contact][alert] no user found for " + group + " add contact with phone " + safeString(contact::getEncPhoneNumber) + " and hash " + User.encodeLogin(safeString(contact::getEncPhoneNumber)) + " to target list"));
+      } catch (ITParseException e) {
+      log.error(Tools.inRed("[contact][alert] error encoding phone number for logging: " + e.getMessage()));
+ }
                     c = new ContactTarget(
                             group,
                             null,
