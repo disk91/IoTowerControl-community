@@ -114,11 +114,6 @@ public class PrivContactWrapperService {
                 }
                 if ( u == null ) {
                     // no matching user
-  try {
-           log.info(Tools.inBlue("[contact][alert] no user found for " + group + " add contact with phone " + safeString(contact::getEncPhoneNumber) + " and hash " + User.encodeLogin(safeString(contact::getEncPhoneNumber)) + " to target list"));
-      } catch (ITParseException e) {
-      log.error(Tools.inRed("[contact][alert] error encoding phone number for logging: " + e.getMessage()));
- }
                     c = new ContactTarget(
                             group,
                             null,
@@ -135,7 +130,6 @@ public class PrivContactWrapperService {
                     );
                 } else {
                     // found a matching user
-log.info(Tools.inBlue("[contact][alert] found user "+u.getLogin()+" for "+group+" add contact with phone "+safeString(contact::getEncPhoneNumber)+" to target list"));
                     u.setKeys(commonConfig.getEncryptionKey(), commonConfig.getApplicationKey());
                     c = new ContactTarget(
                             u.getLogin(),
