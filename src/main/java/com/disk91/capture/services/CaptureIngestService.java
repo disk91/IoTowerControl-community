@@ -233,14 +233,14 @@ public class CaptureIngestService {
                         // rejected.
                         incrementIngestFailed();
                         if (canLog()) {
-                            log.warn("[capture] Ingest data failed, parsing error for captureId {} protocolId {} from {}", captureId, e.getProtocolId(), Tools.getRemoteIp(req));
+                            log.warn("[capture] Ingest data failed, parsing error for captureId {} protocolId {} from {} message {}", captureId, e.getProtocolId(), Tools.getRemoteIp(req), _expect.getMessage());
                         }
                         throw new ITParseException("capture-ingest-parse-error");
                     } else if (_expect instanceof ITHackerException) {
                         incrementIngestFailed();
                         incrementIngestHackingException();
                         if (canLog()) {
-                            log.error("[capture] Ingest data failed, hacking detection error for captureId {} protocolId {} from {}", captureId, e.getProtocolId(), Tools.getRemoteIp(req));
+                            log.error("[capture] Ingest data failed, hacking detection error for captureId {} protocolId {} from {} message {}", captureId, e.getProtocolId(), Tools.getRemoteIp(req), _expect.getMessage());
                             auditIntegration.auditLog(
                                     ModuleCatalog.Modules.CAPTURE,
                                     ActionCatalog.getActionName(ActionCatalog.Actions.HACKING_DETECTED),
@@ -253,7 +253,7 @@ public class CaptureIngestService {
                     } else if (_expect instanceof ITRightException) {
                         // no logs (use debug for this)
                         incrementIngestFailed();
-                        log.debug("[capture] Ingest data failed, right error for captureId {} protocolId {} from {}", captureId, e.getProtocolId(), Tools.getRemoteIp(req));
+                        log.debug("[capture] Ingest data failed, right error for captureId {} protocolId {} from {} message {}", captureId, e.getProtocolId(), Tools.getRemoteIp(req), _expect.getMessage());
                         throw new ITRightException(_expect.getMessage());
                     } else {
                         // Unknown exception, log it
