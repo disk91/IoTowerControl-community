@@ -21,13 +21,7 @@ package com.disk91.alerts.services;
 
 import com.disk91.alerts.interfaces.ContactTarget;
 import com.disk91.common.config.CommonConfig;
-import com.disk91.common.services.PrivCaptchaService;
 import com.disk91.common.tools.Tools;
-import com.disk91.common.tools.exceptions.ITNotFoundException;
-import com.disk91.common.tools.exceptions.ITParseException;
-import com.disk91.contacts.mdb.entities.PrivContact;
-import com.disk91.contacts.services.PrivContactsService;
-import com.disk91.users.config.UsersConfig;
 import jakarta.annotation.PostConstruct;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -35,7 +29,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.config.AutowireCapableBeanFactory;
 import org.springframework.stereotype.Service;
 
-import java.util.ArrayList;
 import java.util.List;
 
 @Service
