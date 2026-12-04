@@ -33,8 +33,10 @@ import com.disk91.common.tools.*;
 import com.disk91.common.tools.computeLocation.ComputeLocation;
 import com.disk91.common.tools.computeLocation.Location;
 import com.disk91.common.tools.exceptions.*;
+import com.disk91.devices.interfaces.DeviceState;
 import com.disk91.devices.mdb.entities.Device;
 import com.disk91.devices.mdb.entities.sub.DevGroupAssociated;
+import com.disk91.devices.mdb.entities.sub.DevHardwareId;
 import com.disk91.devices.services.DevicesNwkCache;
 import com.disk91.groups.services.GroupsServices;
 import com.disk91.users.mdb.entities.User;
@@ -130,54 +132,91 @@ public class LoraWanChirpstackV4Driver extends AbstractProtocol {
             throw new ITParseException("capture-driver-chirpstackv4-failed-to-parse-json");
         }
 
+        if ( payload.getDeviceInfo() == null || payload.getDeviceInfo().getDevEui() == null ) {
+            endpoint.incTotalBadPayloadFormat();
+            throw new ITParseException("capture-driver-chirpstackv4-missing-device-info");
+        }
+        String devEui = payload.getDeviceInfo().getDevEui().toLowerCase();
+
         // Get the associated device if exists
         Device d = null;
         try {
-            d = devicesNwkCache.getDevice("LoRa", "deveui", payload.getDeviceInfo().getDevEui().toLowerCase());
-
-            // Check rights on device
-            // When the JWT user is in group ROLE_GLOBAL_CAPTURE it has global access on devices
-            boolean authorized = false;
+            d = devicesNwkCache.getDevice("LoRa", "deveui", devEui);
+        } catch (ITNotFoundException x) {
+            // This device is not known, if the endpoint allows auto-creation, let's do it
+            boolean deviceOk = false;
             try {
-                userCommon.getUserWithRolesAndGroups(
-                        jwtUser,
-                        UsersRolesCache.StandardRoles.ROLE_GLOBAL_CAPTURE.getRoleName(),
-                        null,
-                        null,
-                        false
-                );
-                authorized = true;
-            } catch (ITNotFoundException | ITRightException x) {
-                // Not a global capture user, we need to check device groups
-
-                // When the JWT user is an apikey we need to check the apikey rights searching for the groups of the
-                // device and ensuring the apikey has write rights on at least one of them.
-                for (DevGroupAssociated g : d.getAssociatedGroups()) {
-                    try {
+                if (endpoint.getOneField("protocol-auto-create").startsWith("true")) {
+                    String group = endpoint.getOneField("protocol-auto-create-group");
+                    if (!group.startsWith("__none__")) {
+                        // We have a default group identified for creation.
                         userCommon.getUserWithRolesAndGroups(
                                 jwtUser,
-                                UsersRolesCache.StandardRoles.ROLE_DEVICE_WRITE.getRoleName(),
+                                UsersRolesCache.StandardRoles.ROLE_DEVICE_ADMIN.getRoleName(),
                                 null,
-                                g.getGroupId(),
+                                group,
                                 true
                         );
-                        authorized = true;
-                        break; // found, no need to continue
-                    } catch (ITNotFoundException | ITRightException ignore) {
-                        // not in this group, try the next one
+                        // It's Ok, we can create the new device.
+                        Device dev = Device.newDevice(user.getLogin());
+                        dev.getHardwareIds().add(DevHardwareId.newDevHardwareId("LoRa",devEui));
+                        dev.setDataStreamId(devEui+"-"+Now.formatToYYYYMMDDUtc(Now.NowUtcMs()));
+                        dev.setName("LoRa-"+devEui);
+                        dev.setDevState(DeviceState.OPEN);
+                        dev.setLastSeenDateMs(Now.NowUtcMs());
+                        dev.addOneCommunicationId("LoRa", "deveui", devEui);
+                        // @TODO - We will need to add the information herited from the device type profile
+                        dev.getAssociatedGroups().add(DevGroupAssociated.newGroupAssociated(group));
+                        d = devicesNwkCache.createDevice(dev,"LoRa", "deveui", devEui);
+                        if ( d != null  ) deviceOk = true;
                     }
                 }
-            }
-            if (!authorized) {
+            } catch (ITNotFoundException | ITRightException ignore) {} // auto-creat => false or no group defined
+            if ( !deviceOk ) {
+                // else
                 endpoint.incTotalBadDeviceRight();
-                throw new ITHackerException("capture-driver-chirpstackv4-no-rights-on-device");
+                throw new ITRightException("capture-driver-lorawan-chirpstack-v4-unknown-device");
             }
-
-        } catch (ITNotFoundException x) {
-            // This device is not known
-            endpoint.incTotalBadDeviceRight();
-            throw new ITRightException("capture-driver-chirpstackv4-unknown-device");
         }
+
+        // Check rights on device
+        // When the JWT user is in group ROLE_GLOBAL_CAPTURE it has global access on devices
+        boolean authorized = false;
+        try {
+            userCommon.getUserWithRolesAndGroups(
+                     jwtUser,
+                     UsersRolesCache.StandardRoles.ROLE_GLOBAL_CAPTURE.getRoleName(),
+                    null,
+                    null,
+                    false
+            );
+            authorized = true;
+        } catch (ITNotFoundException | ITRightException x) {
+            // Not a global capture user, we need to check device groups
+
+           // When the JWT user is an apikey we need to check the apikey rights searching for the groups of the
+           // device and ensuring the apikey has write rights on at least one of them.
+           for (DevGroupAssociated g : d.getAssociatedGroups()) {
+               try {
+                   userCommon.getUserWithRolesAndGroups(
+                             jwtUser,
+                             UsersRolesCache.StandardRoles.ROLE_DEVICE_WRITE.getRoleName(),
+                            null,
+                             g.getGroupId(),
+                            true
+                   );
+                   authorized = true;
+                   break; // found, no need to continue
+               } catch (ITNotFoundException | ITRightException ignore) {
+                   // not in this group, try the next one
+               }
+           }
+        }
+        if (!authorized) {
+            endpoint.incTotalBadDeviceRight();
+            throw new ITHackerException("capture-driver-chirpstackv4-no-rights-on-device");
+        }
+
         // Once on this point, the authorization is OK
         final boolean encryptionRequired = endpoint.isEncrypted() || d.isDataEncrypted();
 
