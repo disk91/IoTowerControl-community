@@ -121,6 +121,7 @@ public class CaptureDataPivot implements CloneableObject<CaptureDataPivot>  {
         CAP_STATUS_SUCCESS, // Data received and fully processed
         CAP_STATUS_PARTIAL, // Data not completely received, processing decision to be managed by the next layer
         CAP_STATUS_FAILURE, // Functional Failure during capture processing, the frame will be stored but not processed further
+        CAP_STATUS_REJECTED, // The frame has been rejected by the capture process as a normal process, like unsupported format yet.
     }
 
     @Schema(
