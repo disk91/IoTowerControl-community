@@ -3,7 +3,6 @@ package com.disk91.common.interfaces.chirpstack.sub;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 
 @JsonIgnoreProperties(ignoreUnknown = true)
-
 public class ChirpstackRxInfo {
 
     /*
@@ -47,6 +46,8 @@ public class ChirpstackRxInfo {
     private ChirpstackMetadata metadata;
 
     private String crcStatus;
+
+    private ChirpstackGwLocation location;
 
     // ---
 
@@ -130,5 +131,13 @@ public class ChirpstackRxInfo {
 
     public void setCrcStatus(String crcStatus) {
         this.crcStatus = crcStatus;
+    }
+
+    public ChirpstackGwLocation getLocation() {
+        return location;
+    }
+
+    public void setLocation(ChirpstackGwLocation location) {
+        this.location = location;
     }
 }

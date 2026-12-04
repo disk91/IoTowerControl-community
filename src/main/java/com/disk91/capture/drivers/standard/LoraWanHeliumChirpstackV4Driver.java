@@ -345,7 +345,7 @@ public class LoraWanHeliumChirpstackV4Driver extends AbstractProtocol {
                 ccmeta.setAccuracy(0);
                 ccmeta.setAltitude(0);
                 ccmeta.setLatitude(0.0);
-                ccmeta.setLatitude(0.0);
+                ccmeta.setLongitude(0.0);
                 ccmeta.setHexagonId("");
             } else {
                 try {
