@@ -132,6 +132,25 @@ public class CaptureProtocolsCache {
                     "] }" +
                 " ]" +
         "}",
+        "{'id':'system-lorawan-chirpstack-v4', 'version':1, " +
+                "'protocolFamily':'protocol-lorawan', 'protocolType':'protocol-lorawan', 'protocolVersion':'protocol-version-chirpstack-v4', 'description':'lorawan-chirpstack-v4','enDescription':'Chirpstack V4', " +
+                "'processingClassName':'com.disk91.capture.drivers.standard.LoraWanChirpstackV4Driver', 'creationBy':'system', 'creationMs':0, 'defaultWideOpen':false, " +
+                "'mandatoryFields':[ " +
+                  "{ 'name':'protocol-server-api-endpoint', 'unique': false, 'encrypted' : false, 'valueType':'string,^https?://', 'description':'protocol-lorawan-chirp-v4-api-endpoint', 'enDescription': 'Chirpstack GPRC Api Endpoint'}" + "," +
+                  "{ 'name':'protocol-server-api-key', 'unique': false, 'encrypted' : true, 'valueType':'string', 'description':'protocol-lorawan-chirp-v4-api-apikey', 'enDescription': 'Chirpstack Api Key, stored encrypted'}" + "," +
+                  "{ 'name':'protocol-auto-create', 'unique': false, 'encrypted' : false, 'valueType':'boolean', 'description':'protocol-lorawan-chirp-v4-auto-create', 'enDescription': 'True when unknown device are created automatically'}" + "," +
+                  "{ 'name':'protocol-auto-create-group', 'unique': false, 'encrypted' : false, 'valueType':'groupid', 'description':'protocol-lorawan-chirp-v4-auto-create-group', 'enDescription': 'Group Id when the auto-create is true'}" +
+                "]," +
+                "'protocolIds':[ " +
+                    "{ 'name':'lorawan-dynamic-ids', 'description':'protocol-lorawan-dynamic-ids', 'enDescription': 'LoRa Network Server provided device identifiers', 'mandatoryFields':[ " +
+                    "] }," +
+                    "{ 'name':'lorawan-static-ids', 'description':'protocol-lorawan-static-ids', 'enDescription': 'LoRaWAN OTAA static Ids', 'mandatoryFields':[ " +
+                        "{ 'name':'lorawan-dev', 'unique': true, 'encrypted' : false, 'valueType':'string,^[0123456789ABCDEFabcdef]{16}$', 'description':'protocol-lorawan-id-deveui', 'enDescription': 'Device EUI64'}" + "," +
+                        "{ 'name':'lorawan-join', 'unique': false, 'encrypted' : false, 'valueType':'string,^[0123456789ABCDEFabcdef]{16}$', 'description':'protocol-lorawan-id-joineui', 'enDescription': 'Join EUI, 128 bits hex format'}" + "," +
+                        "{ 'name':'lorawan-key', 'unique': false, 'encrypted' : true, 'valueType':'string,^[0123456789ABCDEFabcdef]{32}$', 'description':'protocol-lorawan-id-appkey', 'enDescription': 'App Key, 128 bits hex format, stored encrypted'} " +
+                    "] }" +
+                " ]" +
+        "}",
         "{'id':'system-sigfox-v2', 'version':1, " +
                 "'protocolFamily':'protocol-sigfox', 'protocolType':'protocol-sigfox', 'protocolVersion':'protocol-version-sigfox-v2', 'description':'protocol-sigfox-v2','enDescription':'Sigfox V2', " +
                 "'processingClassName':'com.disk91.capture.drivers.standard.SigfoxV2Driver', 'creationBy':'system', 'creationMs':0, 'defaultWideOpen':false, " +
