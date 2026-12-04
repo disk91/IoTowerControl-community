@@ -20,6 +20,7 @@
 package com.disk91.capture.drivers.standard;
 
 import com.disk91.capture.api.interfaces.CaptureResponseItf;
+import com.disk91.capture.config.CaptureConfig;
 import com.disk91.capture.interfaces.AbstractProtocol;
 import com.disk91.capture.interfaces.CaptureDataPivot;
 import com.disk91.capture.interfaces.CaptureIngestResponse;
@@ -37,6 +38,8 @@ import com.disk91.devices.interfaces.DeviceState;
 import com.disk91.devices.mdb.entities.Device;
 import com.disk91.devices.mdb.entities.sub.DevGroupAssociated;
 import com.disk91.devices.mdb.entities.sub.DevHardwareId;
+import com.disk91.devices.mdb.entities.sub.DeviceHistoryReason;
+import com.disk91.devices.services.DeviceCache;
 import com.disk91.devices.services.DevicesNwkCache;
 import com.disk91.groups.services.GroupsServices;
 import com.disk91.users.mdb.entities.User;
@@ -74,6 +77,9 @@ public class LoraWanChirpstackV4Driver extends AbstractProtocol {
 
     @Autowired
     protected CommonConfig commonConfig;
+
+    @Autowired
+    protected CaptureConfig captureConfig;
 
     @Autowired
     protected DevicesNwkCache devicesNwkCache;
@@ -178,6 +184,38 @@ public class LoraWanChirpstackV4Driver extends AbstractProtocol {
                 throw new ITRightException("capture-driver-lorawan-chirpstack-v4-unknown-device");
             }
         }
+
+        // Collect or update the device related information
+        if ( d.getLastMetadataVerificationMs() < ( Now.NowUtcMs() - (captureConfig.getCaptureIngestMetaUpdatePeriodMin()*Now.ONE_MINUTE) ) ) {
+            try {
+                boolean updated = false;
+
+                if (d.getName().compareTo(payload.getDeviceInfo().getDeviceName()) != 0) {
+                    d.setName(payload.getDeviceInfo().getDeviceName());
+                    updated = true;
+                }
+
+                if ( d.upsertAttribute("chirpstack", "tenantId", payload.getDeviceInfo().getTenantId()) ) updated = true;
+                if ( d.upsertAttribute("chirpstack", "tenantName", payload.getDeviceInfo().getTenantName()) ) updated = true;
+                if ( d.upsertAttribute("chirpstack", "deviceProfileId", payload.getDeviceInfo().getDeviceProfileId()) ) updated = true;
+                if ( d.upsertAttribute("chirpstack", "deviceProfileName", payload.getDeviceInfo().getDeviceProfileName()) ) updated = true;
+                if ( d.upsertAttribute("chirpstack", "applicationId", payload.getDeviceInfo().getApplicationId()) ) updated = true;
+                if ( d.upsertAttribute("chirpstack", "applicationName", payload.getDeviceInfo().getApplicationName()) ) updated = true;
+
+                d.setLastMetadataVerificationMs(Now.NowUtcMs());
+                if (updated) {
+                    // save the device with history reason as the configuration changed, we saves the previous values
+                    devicesNwkCache.saveDevice(d, DeviceHistoryReason.DEVICE_UPDATE);
+                } else {
+                    // no need to flush the NwkCache as this is just a id cache, not impacted by the change
+                    devicesNwkCache.saveDevice(d, DeviceHistoryReason.NO_REASON);
+                }
+
+            } catch (Exception _x) {
+                log.debug("[LoraWanChirpstackV4Driver] Failed to update device metadata for {}: {}", devEui, _x.getMessage());
+            }
+        }
+
 
         // Check rights on device
         // When the JWT user is in group ROLE_GLOBAL_CAPTURE it has global access on devices

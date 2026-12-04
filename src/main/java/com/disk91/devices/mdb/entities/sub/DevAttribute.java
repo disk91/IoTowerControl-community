@@ -50,24 +50,26 @@ public class DevAttribute implements CloneableObject<DevAttribute> {
 
     /**
      * Add or update a parameter based on its key.
+     * Return true when the attribute has been changed.
      * @param key
      * @param value
      */
-    public void upsertOneSimpleParam(String key, String value) {
+    public boolean upsertOneSimpleParam(String key, String value) {
         if ( this.params == null ) this.params = new ArrayList<>();
-        boolean found = false;
         for ( KeyValues kv : this.params) {
             if ( kv.getKey().equals(key) ) {
-                kv.setOnKeyValue(key, value);
-                found = true;
-                break;
+                if ( !kv.searchValue(value) ) {
+                    kv.setOnKeyValue(key, value);
+                    return true;
+                }
+                return false;
             }
         }
-        if ( !found ) {
-            KeyValues kv = new KeyValues();
-            kv.setOnKeyValue( key, value );
-            this.params.add(kv);
-        }
+        // Not found, create a new one
+        KeyValues kv = new KeyValues();
+        kv.setOnKeyValue( key, value );
+        this.params.add(kv);
+        return true;
     }
 
     /**

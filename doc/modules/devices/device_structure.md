@@ -43,6 +43,8 @@ The device data structure is defined as follows:
   
   "lastSeenMs": "number",          // last seen date in MS since epoch, this is the last time the device was seen by the platform
   "lastRestartMs": "number",       // last restart date in MS since epoch, this is the last time the device was restarted
+  "lastMetadataVerificationMs": "number", // last metadata verification, this is the last time we verify the network metadata of the device. This is to
+                                  // avoid verification on every message received.
   
   "firmwareVersion": "string",    // firmware version, this is the version of the firmware running on the device
   "hardwareVersion": "string",    // hardware version, this is the version of the hardware running on the device

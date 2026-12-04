@@ -131,6 +131,10 @@ public class Device implements CloneableObject<Device> {
     // last restart date in MS since epoch, this is the last time the device was restarted
     protected long lastRestartDateMs;
 
+    // last metadata verification, this is the last time we verify the network metadata of the device. This is to
+    // avoid verification on every message received.
+    protected long lastMetadataVerificationMs;
+
     // firmware version, this is the version of the firmware running on the device
     protected String firmwareVersion;
     // hardware version, this is the version of the hardware running on the device
@@ -209,6 +213,7 @@ public class Device implements CloneableObject<Device> {
         device.setDevStateDateMs(Now.NowUtcMs());
         device.setLastSeenDateMs(0);
         device.setLastRestartDateMs(0);
+        device.setLastMetadataVerificationMs(0);
         device.setFirmwareVersion("");
         device.setHardwareVersion("");
         device.setFuotaProtocolId("");
@@ -268,6 +273,7 @@ public class Device implements CloneableObject<Device> {
         u.setDevStateDateMs(devStateDateMs);
         u.setLastSeenDateMs(lastSeenDateMs);
         u.setLastRestartDateMs(lastRestartDateMs);
+        u.setLastMetadataVerificationMs(lastMetadataVerificationMs);
         u.setFirmwareVersion(firmwareVersion);
         u.setHardwareVersion(hardwareVersion);
         u.setFuotaProtocolId(fuotaProtocolId);
@@ -349,14 +355,23 @@ public class Device implements CloneableObject<Device> {
     // ========================================
     // Attributes
 
-    public void upsertAttribute(String type, String key, String value) {
+    /**
+     * Update or insert an attribute, if the attribute is already existing with same value, return false.
+     * Return true when the structure has been changed.
+     * @param type
+     * @param key
+     * @param value
+     * @return
+     */
+    public boolean upsertAttribute(String type, String key, String value) {
         if (this.getAttributes() == null) this.setAttributes(new ArrayList<>());
         try {
             DevAttribute a = DevAttribute.getByType(this.getAttributes(), type);
-            a.upsertOneSimpleParam(key, value);
+            return a.upsertOneSimpleParam(key, value);
         } catch (ITNotFoundException x) {
             // to be created
             this.getAttributes().add(DevAttribute.newDevAttribute(type, key, value));
+            return true;
         }
     }
 
@@ -736,5 +751,13 @@ public class Device implements CloneableObject<Device> {
 
     public void setFuotaProtocolId(String fuotaProtocolId) {
         this.fuotaProtocolId = fuotaProtocolId;
+    }
+
+    public long getLastMetadataVerificationMs() {
+        return lastMetadataVerificationMs;
+    }
+
+    public void setLastMetadataVerificationMs(long lastMetadataVerificationMs) {
+        this.lastMetadataVerificationMs = lastMetadataVerificationMs;
     }
 }

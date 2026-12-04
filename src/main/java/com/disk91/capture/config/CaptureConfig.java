@@ -140,4 +140,14 @@ public class CaptureConfig {
         return captureProtocolIdsRecheckRateDays;
     }
 
+    // -----------------------------------------
+    // Ingester & Drivers parameters
+    // -----------------------------------------
+
+    @Value("${capture.ingest.meta.update.period.min:60}")
+    protected int captureIngestMetaUpdatePeriodMin;
+    public int getCaptureIngestMetaUpdatePeriodMin() {
+        return captureIngestMetaUpdatePeriodMin;
+    }
+
 }
