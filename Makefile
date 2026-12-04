@@ -13,7 +13,7 @@ ifndef TAG
 endif
 
 push-nce: check-tag .FORCE
-	# Use make push-nce VERSION=1.2.3 to push the image with the tag 1.2.3 and latest
+	# Use make push-nce TAG=1.2.3 to push the image with the tag 1.2.3 and latest
 	$(DOCKER_CMD) login
 	./gradlew build -x test && $(DOCKER_CMD) buildx build --platform linux/amd64,linux/arm64 -t disk91/itc-nce:$(TAG) .
 	$(DOCKER_CMD) tag disk91/itc-nce:$(TAG) disk91/itc-nce:latest
@@ -21,7 +21,7 @@ push-nce: check-tag .FORCE
 	$(DOCKER_CMD) push disk91/itc-nce:latest
 
 push-ce: check-tag .FORCE
-	# Use make push-ce VERSION=1.2.3 to push the image with the tag 1.2.3 and latest
+	# Use make push-ce TAG=1.2.3 to push the image with the tag 1.2.3 and latest
 	$(DOCKER_CMD) login
 	./gradlew build -x test && $(DOCKER_CMD) buildx build --platform linux/amd64,linux/arm64 -t disk91/itc-back:$(TAG) .
 	$(DOCKER_CMD) tag disk91/itc-back:$(TAG) disk91/itc-back:latest
