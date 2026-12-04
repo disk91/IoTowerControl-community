@@ -216,6 +216,10 @@ public class CaptureIngestService {
                         case CAP_STATUS_FAILURE:
                             incrementIngestFailed();
                             break;
+                        case CAP_STATUS_REJECTED:
+                            // Situation where we received an expected message but we don't have to process it and we
+                            // just skip and return a success.
+                            break;
                     }
                     return pivot.getResponse();
 

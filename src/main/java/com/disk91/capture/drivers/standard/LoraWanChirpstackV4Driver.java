@@ -63,6 +63,7 @@ import java.util.Base64;
 import java.util.Enumeration;
 import java.util.List;
 
+import static com.disk91.capture.interfaces.CaptureDataPivot.CaptureStatus.CAP_STATUS_REJECTED;
 import static com.disk91.capture.interfaces.CaptureDataPivot.CaptureStatus.CAP_STATUS_SUCCESS;
 import static com.disk91.capture.interfaces.sub.CaptureError.CaptureErrorLevel.CAP_ERROR_WARNING;
 
@@ -136,6 +137,16 @@ public class LoraWanChirpstackV4Driver extends AbstractProtocol {
             endpoint.incTotalBadPayloadFormat();
             log.debug("[LoraWanChirpstackV4Driver] Conversion failed {}", x.getMessage());
             throw new ITParseException("capture-driver-chirpstackv4-failed-to-parse-json");
+        }
+
+        // skip the non uplink messages
+        if (payload.getLevel() != null && !payload.getLevel().isEmpty() ) {
+            // This is an error frame, let see later how to proceed it.
+            p.setStatus(CAP_STATUS_REJECTED);
+            return new CaptureIngestResponse(
+                    p,
+                    new CaptureResponseItf() // just a 204 No Content right now
+            );
         }
 
         if ( payload.getDeviceInfo() == null || payload.getDeviceInfo().getDevEui() == null ) {
