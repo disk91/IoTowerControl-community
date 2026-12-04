@@ -27,6 +27,7 @@ import com.disk91.devices.config.DevicesConfig;
 import com.disk91.devices.interfaces.DeviceState;
 import com.disk91.devices.mdb.entities.Device;
 import com.disk91.devices.mdb.entities.sub.DevHardwareId;
+import com.disk91.devices.mdb.entities.sub.DeviceHistoryReason;
 import com.disk91.devices.mdb.repositories.DevicesRepository;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -183,6 +184,13 @@ public class DevicesNwkCache {
             }
             return deviceCache.getDevice(u.deviceId);
         }
+    }
+
+    // Wrapper to the underlaying device cache to avoid import of the other cache
+    public void saveDevice(Device d, DeviceHistoryReason reason) {
+        if ( ! this.serviceEnable || deviceConfig.getDevicesNwkIdCacheMaxSize() == 0 ) return;
+        if ( d == null ) return;
+        deviceCache.saveDevice(d, reason);
     }
 
     /**

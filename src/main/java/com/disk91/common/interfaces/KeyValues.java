@@ -32,6 +32,14 @@ public class KeyValues implements CloneableObject<KeyValues> {
         this.values.add(value);
     }
 
+    public boolean searchValue(String value) {
+        if ( this.values == null ) return false;
+        for ( String v : this.values ) {
+            if ( v.equals(value) ) return true;
+        }
+        return false;
+    }
+
     public void addOneValue(String value) {
         if ( this.values == null ) this.values = new ArrayList<>();
         this.values.add(value);
