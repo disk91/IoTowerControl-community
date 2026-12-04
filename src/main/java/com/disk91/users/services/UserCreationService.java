@@ -401,6 +401,15 @@ public class UserCreationService {
         try {
             User u = createUser_unsecured(body, null, true);
             u.addRole(UsersRolesCache.StandardRoles.ROLE_GOD_ADMIN);
+            u.addRole(UsersRolesCache.StandardRoles.ROLE_ALERTS_ADMIN);
+            u.addRole(UsersRolesCache.StandardRoles.ROLE_ALL_USER_ADMIN);
+            u.addRole(UsersRolesCache.StandardRoles.ROLE_AUDIT_RD_CLEAR);
+            u.addRole(UsersRolesCache.StandardRoles.ROLE_CONTACT_ADMIN);
+            u.addRole(UsersRolesCache.StandardRoles.ROLE_DEVICE_ADMIN);
+            u.addRole(UsersRolesCache.StandardRoles.ROLE_FILES_ADMIN);
+            u.addRole(UsersRolesCache.StandardRoles.ROLE_GROUP_ADMIN);
+            u.addRole(UsersRolesCache.StandardRoles.ROLE_SUPPORT_MANAGER);
+            u.addRole(UsersRolesCache.StandardRoles.ROLE_USER_ADMIN);
             u = userRepository.save(u);
             paramRepository.save(p);
             log.info("[users][creation] Super admin user created successfully");

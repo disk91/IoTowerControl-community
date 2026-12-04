@@ -6,14 +6,20 @@ It's currently published for sharing the documentation aspects, concepts and the
 
 ### Installation
 
+Pre-requisites:
+- docker
+- java 21+ 
+
 ```bash
-# eventualy setup the data directory root by editing Makefile __CONF_DIR__ variable  
+# eventually setup the data directory root by editing Makefile __CONF_DIR__ variable  
 # deploy the project data tree 
 $ make install
 
 # edit the $(CONF_DIR)/docker_compose.yml file to set the project environment variables
 # then if you want to use nginx as a container / setup domain name in DOMAIN_NAME and SECONDARY_NAME when multiple
 $ make setup_nginx
+
+# edit your configuration files in $(CONF_DIR)/.env
 
 # The system is ready to start
 $ make start
@@ -27,7 +33,6 @@ The non-Community version will provide additional features, as described below.
    This also includes the management of public contact forms, as well as both public and private FAQs.
 - `Contact` It supports the management of external contacts, making it possible to extend alerting and automation 
    scenarios to users who are not registered on the platform.
-
 
 ### Additional Features
  
