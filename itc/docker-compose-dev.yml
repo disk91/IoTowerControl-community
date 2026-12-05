@@ -1,0 +1,375 @@
+services:
+  itc:
+    image: disk91/itc
+    container_name: itc
+    restart: unless-stopped
+    depends_on:
+      mongo-router01:
+        condition: service_healthy
+      mongo-router02:
+        condition: service_healthy
+      postgres:
+        condition: service_started
+    volumes:
+      - ./configuration:/configuration
+      - ./data:/data
+      - ./audit:/audit
+      - ./files:/files
+    environment:
+      - COMMON_INSTANCE_ID=aZgtj01LkPqzXvWm
+      - COMMON_LANG_DEFAULT=${ITC_LANG_DEFAULT}
+      - COMMON_NCE_ENABLE=${ITC_NCE_ENABLE}
+      - COMMON_SERVICE_NAME=${ITC_SERVICE_NAME}
+      - COMMON_SERVICE_BACK_DOMAIN=${ITC_BACK_DOMAIN}
+      - COMMON_SERVICE_BACK_BASEURL=${ITC_BACK_BASE_URL}
+      - COMMON_SERVICE_FRONT_DOMAIN=${ITC_FRONT_DOMAIN}
+      - COMMON_SERVICE_FRONT_BASEURL=${ITC_FRONT_BASE_URL}
+      - COMMON_ENCRYPTION_KEY=${ITC_ENCRYPTION_KEY}
+      - COMMON_PSQL_USER=itc
+      - COMMON_PSQL_PASSWORD=itc-password
+      - COMMON_GOOGLE_API_KEY=${ITC_GOOGLE_API_KEY}
+      - AUDIT_LOGS_DECRYPTION_ENABLED=true
+      - COMMON_EMAIL_HOST=${ITC_EMAIL_HOST}
+      - COMMON_EMAIL_PORT=${ITC_EMAIL_PORT}
+      - COMMON_EMAIL_USERNAME=${ITC_EMAIL_USERNAME}
+      - COMMON_EMAIL_PASSWORD=${ITC_EMAIL_PASSWORD}
+      - COMMON_EMAIL_SENDER=${ITC_EMAIL_SENDER}
+      - COMMON_SHORTMESSAGES_DRIVER=${ITC_SHORTMESSAGES_DRIVER}
+      - COMMON_SHORTMESSAGES_ESENDEX_EMAIL=${ITC_SHORTMESSAGES_ESENDEX_EMAIL}
+      - COMMON_SHORTMESSAGES_ESENDEX_PASSWORD=${ITC_SHORTMESSAGES_ESENDEX_PASSWORD}
+      - COMMON_SHORTMESSAGES_ESENDEX_ACCOUNT=${ITC_SHORTMESSAGES_ESENDEX_ACCOUNT}
+      - USERS_SUPERADMIN_EMAIL=${ITC_SUPERADMIN_EMAIL}
+      - USERS_SUPERADMIN_PASSWORD=${ITC_SUPERADMIN_PASSWORD}
+      - USERS_SESSION_KEY=${ITC_SESSION_KEY}
+      - USERS_DATA_PRIVACY_EXPIRATION_DAYS=365
+      - USERS_DEFAULT_ROLES=ROLE_DEVICE_READ,ROLE_DEVICE_WRITE,ROLE_BACKEND_CAPTURE,ROLE_USER_APIKEY,ROLE_SUPPORT_USER
+      - USERS_APIKEY_AUTHORIZED_ROLES=ROLE_DEVICE_ADMIN,ROLE_DEVICE_WRITE,ROLE_BACKEND_CAPTURE,ROLE_GLOBAL_CAPTURE
+      - TICKETS_MANAGER_EMAIL=${ITC_EMAIL_TICKET_SENDER}
+      - TICKET_ANONYMOUS_HASH_SALT=${ITC_ANONYMOUS_TICKET_SALT}
+      - USERS_REGISTRATION_PATH=/front/public/register?verificationKey=!0!
+      - USERS_LOSTPASSWORD_PATH=/front/public/password-change?verificationKey=!0!
+      - COMMON_LLM_PROVIDER=${ITC_LLM_PROVIDER}
+      - COMMON_LLM_OPENAI_KEY=${ITC_LLM_OPENAI_KEY}
+      - COMMON_LLM_OPENAI_EMBEDDING_MODEL=${ITC_LLM_OPENAI_EMBEDDING_MODEL}
+      - COMMON_LLM_OPENAI_CHAT_MODEL=${ITC_LLM_OPENAI_CHAT_MODEL}
+      - COMMON_LLM_OLLAMA_URL=${ITC_LLM_OLLAMA_URL}
+      - COMMON_LLM_OLLAMA_CHAT_MODEL=${ITC_LLM_OLLAMA_CHAT_MODEL}
+      - COMMON_FIREBASE_ENABLED=false
+      - COMMON_FIREBASE_JSONKEY_PATH=configuration/firebase.json
+      - FILES_SIGNATURE_SECRET=${ITC_FILES_SIGNATURE_SECRET}
+    ports:
+      - "127.0.0.1:8091:8081"
+    networks:
+      - public_net
+      - mongo_net
+      - monitoring_net
+    profiles:
+      - itc
+    logging: &logs
+      driver: "json-file"
+      options:
+        max-size: "100m"
+
+
+  ## ==============================================================
+  ## PostgreSQL
+  postgres:
+    build:
+      context: ./postgresql/builds
+      dockerfile: Dockerfile
+      args:
+        POSTGRES_VERSION: "17"
+    restart: unless-stopped
+    command: postgres -c 'max_connections=250'
+    volumes:
+      - ./postgresql/configuration/initdb:/docker-entrypoint-initdb.d
+      - ./postgresql/data:/var/lib/postgresql/data
+    networks:
+      - public_net
+    profiles:
+      - itc
+    environment:
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD=root
+      - COMMON_PSQL_USER=itc
+      - COMMON_PSQL_PASSWORD=itc-password
+    logging: *logs
+
+  ## ==============================================================
+  ## MongoDB - Sharding mode
+  ## Router - get the traffic request
+  mongo-router01:
+    image: mongo:8.0
+    container_name: mongo-router-01
+    command: mongos --port 27017 --configdb rs-config-server/mongo-configsvr01:27017,mongo-configsvr02:27017,mongo-configsvr03:27017 --bind_ip_all
+    healthcheck:
+      test: echo 'db.runCommand("ping").ok' | mongosh localhost:27017/test --quiet
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    ports:
+      - "127.0.0.1:27220:27017"
+    restart: always
+    volumes:
+      - ./mongo/scripts:/scripts
+      - mongo_router01_db:/data/db
+      - mongo_router01_config:/data/configdb
+      - ./mongo/dumps:/dumps
+    profiles:
+      - mongo
+    depends_on:
+      - mongo-configsvr01
+      - mongo-configsvr02
+      - mongo-configsvr03
+      - mongo-shard01a
+      - mongo-shard02a
+      - mongo-shard03a
+    networks:
+      - mongo_net
+    logging: *logs
+
+  mongo-router02:
+     image: mongo:8.0
+     container_name: mongo-router-02
+     command: mongos --port 27017 --configdb rs-config-server/mongo-configsvr01:27017,mongo-configsvr02:27017,mongo-configsvr03:27017 --bind_ip_all
+     healthcheck:
+       test: echo 'db.runCommand("ping").ok' | mongosh localhost:27017/test --quiet
+       interval: 10s
+       timeout: 5s
+       retries: 3
+       start_period: 30s
+     ports:
+       - "127.0.0.1:27221:27017"
+     restart: always
+     volumes:
+       - ./mongo/scripts:/scripts
+       - mongo_router02_db:/data/db
+       - mongo_router02_config:/data/configdb
+       - ./mongo/dumps:/dumps
+     networks:
+       - mongo_net
+     profiles:
+       - mongo
+     depends_on:
+       - mongo-configsvr01
+       - mongo-configsvr02
+       - mongo-configsvr03
+       - mongo-shard01a
+       - mongo-shard02a
+       - mongo-shard03a
+     logging: *logs
+
+  ## Config Servers - know the cluster configuration
+  mongo-configsvr01:
+     image: mongo:8.0
+     container_name: mongo-config-01
+     command: mongod --port 27017 --configsvr --replSet rs-config-server
+     volumes:
+       - ./mongo/scripts:/scripts
+       - mongo_configsvr01_db:/data/db
+       - mongo_configsvr01_config:/data/configdb
+     restart: always
+     networks:
+       - mongo_net
+     profiles:
+       - mongo
+     logging: *logs
+
+  mongo-configsvr02:
+     image: mongo:8.0
+     container_name: mongo-config-02
+     command: mongod --port 27017 --configsvr --replSet rs-config-server
+     volumes:
+       - ./mongo/scripts:/scripts
+       - mongo_configsvr02_db:/data/db
+       - mongo_configsvr02_config:/data/configdb
+     restart: always
+     networks:
+       - mongo_net
+     profiles:
+       - mongo
+     logging: *logs
+
+  mongo-configsvr03:
+     image: mongo:8.0
+     container_name: mongo-config-03
+     command: mongod --port 27017 --configsvr --replSet rs-config-server
+     volumes:
+       - ./mongo/scripts:/scripts
+       - mongo_configsvr03_db:/data/db
+       - mongo_configsvr03_config:/data/configdb
+     restart: always
+     networks:
+       - mongo_net
+     profiles:
+       - mongo
+     logging: *logs
+
+  ## Shards
+  mongo-shard01a:
+     image: mongo:8.0
+     container_name: shard-01-node-a
+     command: mongod --port 27017 --shardsvr --replSet rs-shard-01
+     deploy:
+       resources:
+         limits:
+           memory: 2048m
+     volumes:
+       - ./mongo/scripts:/scripts
+       - mongo_shard01a_db:/data/db
+       - mongo_shard01a_config:/data/configdb
+     restart: always
+     profiles:
+       - mongo
+     networks:
+       - mongo_net
+     logging: *logs
+
+
+  mongo-shard02a:
+     image: mongo:8.0
+     container_name: shard-02-node-a
+     command: mongod --port 27017 --shardsvr --replSet rs-shard-02
+     deploy:
+       resources:
+         limits:
+           memory: 2048m
+     volumes:
+       - ./mongo/scripts:/scripts
+       - mongo_shard02a_db:/data/db
+       - mongo_shard02a_config:/data/configdb
+     restart: always
+     profiles:
+       - mongo
+     networks:
+       - mongo_net
+     logging: *logs
+
+  mongo-shard03a:
+     image: mongo:8.0
+     container_name: shard-03-node-a
+     command: mongod --port 27017 --shardsvr --replSet rs-shard-03
+     deploy:
+       resources:
+         limits:
+           memory: 2048m
+     volumes:
+       - ./mongo/scripts:/scripts
+       - mongo_shard03a_db:/data/db
+       - mongo_shard03a_config:/data/configdb
+     restart: always
+     profiles:
+       - mongo
+     networks:
+       - mongo_net
+     logging: *logs
+
+  ## ==============================================================
+  ## Monitoring
+
+  prometheus:
+    image: prom/prometheus
+    container_name: itc-prometheus
+    restart: unless-stopped
+    volumes:
+      - ./prometheus/config/prometheus.yml:/etc/prometheus/prometheus.yml
+      - ./prometheus/data:/prometheus
+    profiles:
+      - monitoring
+    networks:
+      - monitoring_net
+      - public_net
+    ports:
+      - "127.0.0.1:9090:9090"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    logging: *logs
+
+  grafana:
+    image: grafana/grafana-oss
+    container_name: itc-grafana
+    restart: unless-stopped
+    volumes:
+      - ./grafana/data:/var/lib/grafana
+      - ./grafana/config:/etc/grafana/provisioning
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+      - GF_USERS_ALLOW_SIGN_UP=false
+      - GF_SERVER_HTTP_PORT=8092
+      - GF_SMTP_ENABLED=false
+      - GF_SMTP_HOST=smtp.sendgrid.net:25
+      - GF_SMTP_USER=apikey
+      - GF_SMTP_PASSWORD=SG....
+      - GF_SMTP_FROM_ADDRESS=alert@foo.bar
+    depends_on:
+      - prometheus
+    profiles:
+      - monitoring
+    networks:
+      - monitoring_net
+      - public_net
+    ports:
+      - "127.0.0.1:8092:8092"
+    logging: *logs
+
+networks:
+  public_net:
+    ipam:
+      driver: default
+      config:
+        - subnet: 172.98.1.0/24
+          gateway: 172.98.1.254
+          aux_addresses:
+            itc: 172.98.1.99
+            prometheus: 172.98.1.97
+            grafana: 172.98.1.95
+            postgres: 172.98.1.93
+            #nginx: 172.98.1.94
+  mongo_net:
+    ipam:
+      driver: default
+      config:
+        - subnet: 172.98.2.0/24
+          gateway: 172.98.2.254
+          aux_addresses:
+            itc: 172.98.2.99
+            mongo_exporter: 172.98.2.98
+            mongo-router01: 172.98.2.1
+            mongo-router02: 172.98.2.2
+            mongo-configsvr01: 172.98.2.61
+            mongo-configsvr02: 172.98.2.62
+            mongo-configsvr03: 172.98.2.63
+            mongo-shard01a: 172.98.2.10
+            mongo-shard02a: 172.98.2.20
+            mongo-shard03a: 172.98.2.30
+  monitoring_net:
+    ipam:
+      driver: default
+      config:
+        - subnet: 172.98.3.0/24
+          gateway: 172.98.3.254
+          aux_addresses:
+            itc: 172.98.3.99
+            prometheus: 172.98.3.97
+            grafana: 172.98.3.95
+            #mongo_exporter: 172.98.3.96
+
+volumes:
+  mongo_router01_db:
+  mongo_router01_config:
+  mongo_router02_db:
+  mongo_router02_config:
+  mongo_configsvr01_db:
+  mongo_configsvr01_config:
+  mongo_configsvr02_db:
+  mongo_configsvr02_config:
+  mongo_configsvr03_db:
+  mongo_configsvr03_config:
+  mongo_shard01a_db:
+  mongo_shard01a_config:
+  mongo_shard02a_db:
+  mongo_shard02a_config:
+  mongo_shard03a_db:
+  mongo_shard03a_config:

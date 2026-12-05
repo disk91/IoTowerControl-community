@@ -36,6 +36,8 @@ setup_base: .FORCE
 	rm $(CONF_DIR)/prometheus/data/.empty
 	-sudo chown -R nobody:nogroup $(CONF_DIR)/prometheus
 	-sudo chown -R 472:root $(CONF_DIR)/grafana
+	# local dev only, move the mongo storage into volumes for better reliability.
+	#cp ./itc/docker-compose-dev.yml $(CONF_DIR)/docker-compose.yml
 
 setup_nginx: .FORCE
 	cd $(CONF_DIR) ; $(DOCKER_COMP_CMD) --profile nginx --profile itc --profile mongo up --no-deps nginx -d ; cd -

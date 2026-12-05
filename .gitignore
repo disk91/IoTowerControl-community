@@ -38,3 +38,4 @@ out/
 itc_run
 apitest_old.http
 .DS_Store
+itc_run*
