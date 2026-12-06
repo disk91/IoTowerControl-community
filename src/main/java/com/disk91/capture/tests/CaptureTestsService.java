@@ -453,6 +453,10 @@ public class CaptureTestsService {
             reqBody.setForceWideOpen(false);
             reqBody.setCustomConfig(new ArrayList<>());
             reqBody.getCustomConfig().add(new CustomField("protocol-server-api-endpoint","https://console.heyiot.xyz/api"));
+            reqBody.getCustomConfig().add(new CustomField("protocol-server-api-key","abcd1234"));
+            reqBody.getCustomConfig().add(new CustomField("protocol-auto-create","false"));
+            reqBody.getCustomConfig().add(new CustomField("protocol-auto-create-group","__none__"));
+            reqBody.setIdTypeName("lorawan-dynamic-ids");
 
             endp = captureEndpointService.createCaptureEndpoint(
                 req,

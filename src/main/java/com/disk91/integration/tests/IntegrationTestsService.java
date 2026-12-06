@@ -65,8 +65,9 @@ public class IntegrationTestsService {
     public void runTests() throws ITParseException {
 
         commonTestsService.info("[integration] Create 10 audit messages to check processing");
+        integrationService.forceInMemoryGarbage();
 
-        Now.sleep(1000); // make sure previous messages are processed
+        Now.sleep(2000); // make sure previous messages are processed
         long initialMessages =  integrationService.getIntegrationRequest().get().longValue();
         long initialSuccess =  integrationService.getSuccessRequests().get().longValue();
         long initialSkip =  integrationService.getSkipRequests().get().longValue();
@@ -111,7 +112,7 @@ public class IntegrationTestsService {
             deviceCache.flushDevice(CaptureTestsService.captureDeviceId);
         }
         integrationService.forceInMemoryGarbage();
-        for ( int i = 0 ; i < 2 ; i++ ) {
+        for ( int i = 0 ; i < 4 ; i++ ) {
             Now.sleep(1_000);
             commonTestsService.info("...");
         }

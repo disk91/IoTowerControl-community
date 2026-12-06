@@ -11,6 +11,7 @@ import java.io.IOException;
 import java.io.UnsupportedEncodingException;
 import java.security.Principal;
 import java.util.*;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 @Service
 public class CommonTestsService {
@@ -20,6 +21,25 @@ public class CommonTestsService {
     public static final String ANSI_GREEN = "\u001B[32m";
     public static final String ANSI_RED = "\u001B[31m";
     public static final String ANSI_BLUE = "\u001B[34m";
+
+    // True while the functional tests are executed, background tasks interfering with the tests can check it
+    private final AtomicBoolean functionalTestsRunning = new AtomicBoolean(false);
+
+    /**
+     * Indicates if the functional tests are currently running
+     * @return true during the functional tests execution
+     */
+    public boolean isFunctionalTestsRunning() {
+        return functionalTestsRunning.get();
+    }
+
+    /**
+     * Mark the start / end of the functional tests execution
+     * @param running - true when the tests start, false when they are finished
+     */
+    public void setFunctionalTestsRunning(boolean running) {
+        functionalTestsRunning.set(running);
+    }
 
     public void info(String message, Object... args) {
         log.info(ANSI_BLUE+"[test] "+ANSI_RESET+message, args);

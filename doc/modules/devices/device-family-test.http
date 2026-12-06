@@ -1,0 +1,149 @@
+### ###########################################################
+### DEVICE FAMILY API TESTS
+
+# ###
+# The JWT token is obtained with a login of a user having ROLE_DEVICE_ADMIN
+# (add ROLE_GROUP_ADMIN for shared families, ROLE_GOD_ADMIN for public families)
+@apiserver=http://localhost:8091
+@jwt=eyJ...
+@groupId=aBcD12
+@familyId=000000000000000000000000
+
+### ------------------------------------
+### Create a personal device family - expect 201
+POST {{apiserver}}/devices/1.0/family
+Content-Type: application/json
+Authorization: Bearer {{jwt}}
+
+{
+  "scope": "personal",
+  "name": "Milesight EM300-TH",
+  "description": "Temperature and humidity sensor",
+  "icon": "thermometer",
+  "dataStruct": [
+    { "name": "temperature", "description": "Ambient temperature", "type": "double", "isArray": false,
+      "unit": "celsius", "isMandatory": true, "aggregation": "avg_min_max" },
+    { "name": "humidity", "type": "double", "unit": "%RH", "aggregation": "avg_min_max" },
+    { "name": "battery", "type": "integer", "unit": "percent", "aggregation": "min" }
+  ],
+  "decoder": { "type": "object" },
+  "tags": ["indoor", "lorawan"],
+  "hierarchy": { "vendor": "Milesight", "type": ["temperature", "humidity"], "model": "EM300-TH", "version": "v1" }
+}
+
+### Create a shared device family - expect 201 (group admin) / 403 otherwise
+POST {{apiserver}}/devices/1.0/family
+Content-Type: application/json
+Authorization: Bearer {{jwt}}
+
+{
+  "scope": "shared",
+  "sharedWith": ["{{groupId}}"],
+  "name": "Shared EM300-TH",
+  "decoder": { "type": "object" },
+  "hierarchy": { "vendor": "milesight", "type": ["temperature"], "model": "em300-th" }
+}
+
+### Invalid unit - expect 400 dev-family-field-unit-invalid
+POST {{apiserver}}/devices/1.0/family
+Content-Type: application/json
+Authorization: Bearer {{jwt}}
+
+{
+  "scope": "personal",
+  "name": "Wrong unit",
+  "dataStruct": [ { "name": "temp", "type": "double", "unit": "furlong" } ],
+  "decoder": { "type": "object" },
+  "hierarchy": { "vendor": "test" }
+}
+
+### Script injection - expect 418 dev-family-suspicious-input
+POST {{apiserver}}/devices/1.0/family
+Content-Type: application/json
+Authorization: Bearer {{jwt}}
+
+{
+  "scope": "personal",
+  "name": "<script>alert(1)</script>",
+  "decoder": { "type": "object" },
+  "hierarchy": { "vendor": "test" }
+}
+
+### ------------------------------------
+### Get a device family - expect 200
+GET {{apiserver}}/devices/1.0/family/{{familyId}}
+Authorization: Bearer {{jwt}}
+
+### Update a device family (null fields unchanged) - expect 200
+PUT {{apiserver}}/devices/1.0/family/{{familyId}}
+Content-Type: application/json
+Authorization: Bearer {{jwt}}
+
+{
+  "name": "Milesight EM300-TH (renamed)",
+  "tags": ["indoor", "lorawan", "battery"]
+}
+
+### ------------------------------------
+### Search all accessible families - expect 200 / 204
+POST {{apiserver}}/devices/1.0/family/search
+Content-Type: application/json
+Authorization: Bearer {{jwt}}
+
+{}
+
+### Search by hierarchy and tags - expect 200 / 204
+POST {{apiserver}}/devices/1.0/family/search
+Content-Type: application/json
+Authorization: Bearer {{jwt}}
+
+{
+  "vendor": "milesight",
+  "type": "temperature",
+  "tags": ["indoor"],
+  "page": 0,
+  "size": 20
+}
+
+### Hierarchy navigation
+GET {{apiserver}}/devices/1.0/family/hierarchy/vendors
+Authorization: Bearer {{jwt}}
+
+###
+GET {{apiserver}}/devices/1.0/family/hierarchy/types?vendor=milesight
+Authorization: Bearer {{jwt}}
+
+###
+GET {{apiserver}}/devices/1.0/family/hierarchy/models?vendor=milesight&type=temperature
+Authorization: Bearer {{jwt}}
+
+###
+GET {{apiserver}}/devices/1.0/family/hierarchy/versions?vendor=milesight&model=em300-th
+Authorization: Bearer {{jwt}}
+
+### ------------------------------------
+### Delete a device family - expect 200
+DELETE {{apiserver}}/devices/1.0/family/{{familyId}}
+Authorization: Bearer {{jwt}}
+
+### ------------------------------------
+### Units grouped by category - expect 200
+GET {{apiserver}}/devices/1.0/family/units
+Authorization: Bearer {{jwt}}
+
+### Units of one category - expect 200 / 400 for an unknown category
+GET {{apiserver}}/devices/1.0/family/units?category=temperature
+Authorization: Bearer {{jwt}}
+
+### Aggregation types - expect 200
+GET {{apiserver}}/devices/1.0/family/aggregations
+Authorization: Bearer {{jwt}}
+
+### ------------------------------------
+### Tags of the accessible families - expect 200 / 204
+GET {{apiserver}}/devices/1.0/family/tags
+Authorization: Bearer {{jwt}}
+
+### Tags by prefix, restricted to a vendor - expect 200 / 204, 400 on invalid prefix
+GET {{apiserver}}/devices/1.0/family/tags?prefix=ind&vendor=milesight
+Authorization: Bearer {{jwt}}

@@ -43,7 +43,7 @@ This role allows a user to create and configure an owned group and self assign t
 
 
 ### `ROLE_DEVICE_ADMIN`
-This role allows to register devices
+This role allows to register devices and create device families.
 
 ### `ROLE_DEVICE_READ`
 This role gives access to owned device data.
@@ -66,20 +66,38 @@ case, it is not necessary to control access rights to objects individually, and 
 user will grant write access to all objects, simplifying processing and avoiding the need for a general group that 
 owns all objects. **Never affect that role to a standard user as it will give access to all devices in write mode.**
 
-### `ROLE_TICKET_MANAGER`
+### `ROLE_SUPPORT_MANAGER`
 This role grants access to tickets and contact requests received on the platform; it allows responding to them and 
 enriching the associated knowledge base. Contact requests are public. NCE editing only.
 
-### `ROLE_TICKET_USER`
+### `ROLE_SUPPORT_USER`
 This role grants access to ticket creation APIs. It should generally be a default role, unless you prefer not to expose 
 this functionality to users. NCE editing only.
 
+### `ROLE_FILES_WRITE`
+This role allows users to write files.
+
+### `ROLE_FILES_ADMIN`
+This role allows users to manage files, including creating, modifying, and deleting them.
+
+### `ROLE_AUDIT_RD`
+The Audit Read role allows users to view audit logs (without any access to the sensitive data).
+
+### `ROLE_AUDIT_RD_CLEAR`
+This role allows users to clear audit logs with access to sensitive data. It is a powerful role that should be granted with caution.
+
+### `ROLE_ALERTS_ADMIN`
+This role allows users to manage global alerts, including creating, modifying, and deleting templates of them.
+
+### `ROLE_ALERTS_TEMPLATE`
+User with this role can create local alert templates.
+
 ### `ROLE_CONTACT_ADMIN`
-This role allows users to create contacts that can be made public by sharing them with groups. Without this role, a 
+This role allows users to create contacts that can be made public by sharing them with groups. Without this role, a
 user can only create contacts that belong to them personally.
 
 ### `ROLE_CONTACT_USER`
-The Contact User role allows users to view public contacts. 
+The Contact User role allows users to view public contacts.
 
 ### `ROLE_CONTACT_WRITE`
 This role allows users to create personal contacts that are visible only to them. The Read role alone can be insufficient.

@@ -1,0 +1,178 @@
+/*
+ * Copyright (c) - Paul Pinault (aka disk91) - 2026.
+ *
+ *    Permission is hereby granted, free of charge, to any person obtaining a copy of this software
+ *    and associated documentation files (the "Software"), to deal in the Software without restriction,
+ *    including without limitation the rights to use, copy, modify, merge, publish, distribute,
+ *    sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is
+ *    furnished to do so, subject to the following conditions:
+ *
+ *    The above copyright notice and this permission notice shall be included in all copies or
+ *    substantial portions of the Software.
+ *
+ *    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ *    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+ *    FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS
+ *    OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+ *    WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+ *    IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+ */
+package com.disk91.devices.api.interfaces;
+
+import com.disk91.devices.interfaces.DeviceFamilyScope;
+import com.disk91.devices.mdb.entities.sub.DevFamilyDecoder;
+import com.disk91.devices.mdb.entities.sub.DevFamilyField;
+import com.disk91.devices.mdb.entities.sub.DevFamilyHierarchy;
+import io.swagger.v3.oas.annotations.media.ArraySchema;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.tags.Tag;
+
+import java.util.ArrayList;
+
+@Tag(name = "Device family creation body", description = "Body used to create a device family")
+public class DeviceFamilyCreateBody {
+
+    @Schema(
+            description = "Scope of the family: 'personal' (owner only), 'shared' (with groups, requires group admin role), " +
+                    "'public' (everyone, requires god admin role)",
+            example = "personal",
+            requiredMode = Schema.RequiredMode.REQUIRED
+    )
+    protected DeviceFamilyScope scope;
+
+    @ArraySchema(
+            arraySchema = @Schema(
+                    description = "Group shortIds the family is shared with, required for 'shared' scope, must be empty otherwise",
+                    example = "[\"aBcD12\"]",
+                    requiredMode = Schema.RequiredMode.NOT_REQUIRED
+            )
+    )
+    protected ArrayList<String> sharedWith;
+
+    @Schema(
+            description = "Device family name",
+            example = "Milesight EM300-TH",
+            requiredMode = Schema.RequiredMode.REQUIRED
+    )
+    protected String name;
+
+    @Schema(
+            description = "Free text description of the device family",
+            example = "Temperature and humidity sensor",
+            requiredMode = Schema.RequiredMode.NOT_REQUIRED
+    )
+    protected String description;
+
+    @Schema(
+            description = "Icon name used by the front-end",
+            example = "thermometer",
+            requiredMode = Schema.RequiredMode.NOT_REQUIRED
+    )
+    protected String icon;
+
+    @ArraySchema(
+            arraySchema = @Schema(
+                    description = "Flat structure of the data produced by the decoder",
+                    requiredMode = Schema.RequiredMode.NOT_REQUIRED
+            ),
+            schema = @Schema(implementation = DevFamilyField.class)
+    )
+    protected ArrayList<DevFamilyField> dataStruct;
+
+    @Schema(
+            description = "Decoder configuration",
+            requiredMode = Schema.RequiredMode.REQUIRED
+    )
+    protected DevFamilyDecoder decoder;
+
+    @ArraySchema(
+            arraySchema = @Schema(
+                    description = "Search tags, free-form, normalized to lower case",
+                    example = "[\"indoor\", \"lorawan\"]",
+                    requiredMode = Schema.RequiredMode.NOT_REQUIRED
+            )
+    )
+    protected ArrayList<String> tags;
+
+    @Schema(
+            description = "Classification vendor / type / model / version, free-form, normalized to lower case. Vendor is required.",
+            requiredMode = Schema.RequiredMode.REQUIRED
+    )
+    protected DevFamilyHierarchy hierarchy;
+
+
+    // ==========================
+    // Getters & Setters
+
+    public DeviceFamilyScope getScope() {
+        return scope;
+    }
+
+    public void setScope(DeviceFamilyScope scope) {
+        this.scope = scope;
+    }
+
+    public ArrayList<String> getSharedWith() {
+        return sharedWith;
+    }
+
+    public void setSharedWith(ArrayList<String> sharedWith) {
+        this.sharedWith = sharedWith;
+    }
+
+    public String getName() {
+        return name;
+    }
+
+    public void setName(String name) {
+        this.name = name;
+    }
+
+    public String getDescription() {
+        return description;
+    }
+
+    public void setDescription(String description) {
+        this.description = description;
+    }
+
+    public String getIcon() {
+        return icon;
+    }
+
+    public void setIcon(String icon) {
+        this.icon = icon;
+    }
+
+    public ArrayList<DevFamilyField> getDataStruct() {
+        return dataStruct;
+    }
+
+    public void setDataStruct(ArrayList<DevFamilyField> dataStruct) {
+        this.dataStruct = dataStruct;
+    }
+
+    public DevFamilyDecoder getDecoder() {
+        return decoder;
+    }
+
+    public void setDecoder(DevFamilyDecoder decoder) {
+        this.decoder = decoder;
+    }
+
+    public ArrayList<String> getTags() {
+        return tags;
+    }
+
+    public void setTags(ArrayList<String> tags) {
+        this.tags = tags;
+    }
+
+    public DevFamilyHierarchy getHierarchy() {
+        return hierarchy;
+    }
+
+    public void setHierarchy(DevFamilyHierarchy hierarchy) {
+        this.hierarchy = hierarchy;
+    }
+}

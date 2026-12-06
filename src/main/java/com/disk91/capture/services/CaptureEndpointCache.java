@@ -24,6 +24,7 @@ import com.disk91.capture.mdb.entities.CaptureEndpoint;
 import com.disk91.capture.mdb.repositories.CaptureEndpointRepository;
 import com.disk91.common.config.CommonConfig;
 import com.disk91.common.config.ModuleCatalog;
+import com.disk91.common.tests.CommonTestsService;
 import com.disk91.common.tools.Now;
 import com.disk91.common.tools.ObjectCache;
 import com.disk91.common.tools.exceptions.ITNotFoundException;
@@ -72,6 +73,9 @@ public class CaptureEndpointCache {
 
     @Autowired
     protected IntegrationService integrationService;
+
+    @Autowired
+    protected CommonTestsService commonTestsService;
 
     // ================================================================================================================
     // CACHE SERVICE
@@ -219,6 +223,8 @@ public class CaptureEndpointCache {
     @Scheduled(fixedRate = 300000, initialDelay = 5000)
     protected void printStatsAndSave() {
         if ( ! this.serviceEnable || config.getCaptureEndpointCacheMaxSize() == 0 ) return;
+        // The save broadcasts a cache flush, it would disturb the integration message counting during the tests
+        if ( commonTestsService.isFunctionalTestsRunning() ) return;
         for ( String key : Collections.list(this.cache.list()) ) {
             CaptureEndpoint ep = this.cache.get(key);
             if ( ep != null ) {

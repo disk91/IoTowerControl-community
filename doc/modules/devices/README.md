@@ -13,5 +13,15 @@ This module is responsible for managing the device life-cycle, it provides the f
 ### Related documentation
 - [Device life cycle](./device_lifecycle.md)
 - [Device identification](./device_identification.md)
+- [Device family](./device_family.md)
+
+### Available Skills for Front-end Integration
+
+These skills contain the implementation guidelines, API documentation and code examples (TypeScript / Nuxt 4)
+needed to build the front-end pages:
+
+#### [skill_device_family_management](skills/skill_device_family_management/SKILL.md)
+Device family list with hierarchical and tag search, creation / edition form with the data model editor (units by
+category, aggregations) and hierarchical group sharing.
 
 ### Device Identification

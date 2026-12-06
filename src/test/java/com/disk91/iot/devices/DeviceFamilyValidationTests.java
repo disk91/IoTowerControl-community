@@ -1,0 +1,423 @@
+/*
+ * Copyright (c) - Paul Pinault (aka disk91) - 2026.
+ *
+ *    Permission is hereby granted, free of charge, to any person obtaining a copy of this software
+ *    and associated documentation files (the "Software"), to deal in the Software without restriction,
+ *    including without limitation the rights to use, copy, modify, merge, publish, distribute,
+ *    sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is
+ *    furnished to do so, subject to the following conditions:
+ *
+ *    The above copyright notice and this permission notice shall be included in all copies or
+ *    substantial portions of the Software.
+ *
+ *    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ *    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+ *    FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS
+ *    OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+ *    WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+ *    IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+ */
+package com.disk91.iot.devices;
+
+import com.disk91.common.tools.exceptions.ITHackerException;
+import com.disk91.common.tools.exceptions.ITParseException;
+import com.disk91.devices.api.interfaces.DeviceFamilyAggregationResponseItf;
+import com.disk91.devices.api.interfaces.DeviceFamilyCreateBody;
+import com.disk91.devices.api.interfaces.DeviceFamilyUnitCategoryResponseItf;
+import com.disk91.devices.api.interfaces.DeviceFamilyUnitResponseItf;
+import com.disk91.devices.config.DevicesConfig;
+import com.disk91.devices.interfaces.*;
+import com.disk91.devices.mdb.entities.sub.DevFamilyDecoder;
+import com.disk91.devices.mdb.entities.sub.DevFamilyField;
+import com.disk91.devices.mdb.entities.sub.DevFamilyHierarchy;
+import com.disk91.devices.services.DeviceFamilyService;
+import com.disk91.groups.tools.GroupsHierarchySimplified;
+import com.disk91.users.services.UserGroupRolesService;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.*;
+
+/**
+ * Unit tests of the device family enums JSON mapping and of the input validation rules.
+ * No database or Spring context required.
+ */
+@ExtendWith(MockitoExtension.class)
+public class DeviceFamilyValidationTests {
+
+    private final ObjectMapper mapper = new ObjectMapper();
+
+    @Mock
+    private DevicesConfig devicesConfig;
+
+    @Mock
+    private UserGroupRolesService userGroupRolesService;
+
+    @InjectMocks
+    private DeviceFamilyService deviceFamilyService;
+
+    @BeforeEach
+    public void setup() {
+        lenient().when(devicesConfig.getDevicesFamilyNameMaxLength()).thenReturn(100);
+        lenient().when(devicesConfig.getDevicesFamilyDescriptionMaxLength()).thenReturn(2000);
+        lenient().when(devicesConfig.getDevicesFamilyIconMaxLength()).thenReturn(64);
+        lenient().when(devicesConfig.getDevicesFamilyFieldsMax()).thenReturn(5);
+        lenient().when(devicesConfig.getDevicesFamilyFieldNameMaxLength()).thenReturn(64);
+        lenient().when(devicesConfig.getDevicesFamilyFieldDescriptionMaxLength()).thenReturn(500);
+        lenient().when(devicesConfig.getDevicesFamilyTagsMax()).thenReturn(3);
+        lenient().when(devicesConfig.getDevicesFamilyTagMaxLength()).thenReturn(32);
+        lenient().when(devicesConfig.getDevicesFamilyHierarchyMaxLength()).thenReturn(64);
+        lenient().when(devicesConfig.getDevicesFamilyHierarchyTypesMax()).thenReturn(3);
+    }
+
+    private DevFamilyField field(String name, DeviceFamilyFieldType type, DeviceFamilyAggregation aggregation) {
+        DevFamilyField f = new DevFamilyField();
+        f.setName(name);
+        f.setType(type);
+        f.setAggregation(aggregation);
+        return f;
+    }
+
+    // ==========================================================================
+    // Enums JSON mapping
+
+    @Test
+    public void testUnitJsonMapping() throws Exception {
+        assertEquals(DeviceFamilyFieldUnit.PERCENT_RH, mapper.readValue("\"%RH\"", DeviceFamilyFieldUnit.class));
+        assertEquals(DeviceFamilyFieldUnit.GAL_US_PER_MIN, mapper.readValue("\"gal US/min\"", DeviceFamilyFieldUnit.class));
+        assertEquals("\"%RH\"", mapper.writeValueAsString(DeviceFamilyFieldUnit.PERCENT_RH));
+
+        // Units are case-sensitive: megabit vs megabyte
+        assertEquals(DeviceFamilyFieldUnit.MBIT, DeviceFamilyFieldUnit.fromValue("mb"));
+        assertEquals(DeviceFamilyFieldUnit.MBYTE, DeviceFamilyFieldUnit.fromValue("MB"));
+        assertEquals(DeviceFamilyFieldUnit.UNKNOWN, DeviceFamilyFieldUnit.fromValue("Mb"));
+        assertEquals(DeviceFamilyFieldUnit.UNKNOWN, mapper.readValue("\"furlong\"", DeviceFamilyFieldUnit.class));
+
+        // Every unit value is unique so the mapping is reversible
+        for ( DeviceFamilyFieldUnit u : DeviceFamilyFieldUnit.values() ) {
+            assertEquals(u, DeviceFamilyFieldUnit.fromValue(u.getValue()));
+        }
+    }
+
+    @Test
+    public void testOtherEnumsJsonMapping() throws Exception {
+        assertEquals(DeviceFamilyScope.PUBLIC, mapper.readValue("\"Public\"", DeviceFamilyScope.class));
+        assertEquals(DeviceFamilyScope.UNKNOWN, mapper.readValue("\"everybody\"", DeviceFamilyScope.class));
+        assertEquals("\"shared\"", mapper.writeValueAsString(DeviceFamilyScope.SHARED));
+        assertEquals(DeviceFamilyAggregation.AVG_MIN_MAX, mapper.readValue("\"avg_min_max\"", DeviceFamilyAggregation.class));
+        assertEquals(DeviceFamilyFieldType.DOUBLE, mapper.readValue("\"double\"", DeviceFamilyFieldType.class));
+        assertEquals(DeviceFamilyDecoderType.YAML_STD, mapper.readValue("\"yaml_std\"", DeviceFamilyDecoderType.class));
+    }
+
+    @Test
+    public void testBodyDeserialization() throws Exception {
+        String json = """
+                {
+                  "scope": "personal",
+                  "name": "EM300",
+                  "dataStruct": [
+                    { "name": "temp", "type": "double", "isArray": true, "unit": "celsius",
+                      "isMandatory": true, "aggregation": "last" }
+                  ],
+                  "decoder": { "type": "object" },
+                  "hierarchy": { "vendor": "Milesight", "type": ["temperature"], "model": "EM300", "version": "v1" }
+                }
+                """;
+        DeviceFamilyCreateBody b = mapper.readValue(json, DeviceFamilyCreateBody.class);
+        assertEquals(DeviceFamilyScope.PERSONAL, b.getScope());
+        DevFamilyField f = b.getDataStruct().getFirst();
+        assertTrue(f.getIsArray());
+        assertTrue(f.getIsMandatory());
+        assertEquals(DeviceFamilyFieldUnit.CELSIUS, f.getUnit());
+        assertEquals(DeviceFamilyAggregation.LAST, f.getAggregation());
+        assertEquals(DeviceFamilyDecoderType.OBJECT, b.getDecoder().getType());
+
+        // Serialized field keeps the documented property names
+        String out = mapper.writeValueAsString(f);
+        assertTrue(out.contains("\"isArray\":true"));
+        assertTrue(out.contains("\"isMandatory\":true"));
+        assertTrue(out.contains("\"unit\":\"celsius\""));
+    }
+
+    // ==========================================================================
+    // Data structure validation
+
+    @Test
+    public void testDataStructDefaultsAndNormalization() throws Exception {
+        ArrayList<DevFamilyField> r = deviceFamilyService.validateDataStruct(List.of(
+                field(" battery ", DeviceFamilyFieldType.INTEGER, null)
+        ), "test");
+        assertEquals(1, r.size());
+        assertEquals("battery", r.getFirst().getName());
+        assertEquals(DeviceFamilyFieldUnit.NONE, r.getFirst().getUnit());
+        assertEquals(DeviceFamilyAggregation.NONE, r.getFirst().getAggregation());
+        assertEquals("", r.getFirst().getDescription());
+        assertTrue(deviceFamilyService.validateDataStruct(null, "test").isEmpty());
+    }
+
+    @Test
+    public void testDataStructRejections() {
+        assertSlug("dev-family-field-name-dup", ITParseException.class, () -> deviceFamilyService.validateDataStruct(List.of(
+                field("a", DeviceFamilyFieldType.DOUBLE, null), field("a", DeviceFamilyFieldType.DOUBLE, null)), "test"));
+        assertSlug("dev-family-field-name-invalid", ITParseException.class, () -> deviceFamilyService.validateDataStruct(List.of(
+                field("a.b", DeviceFamilyFieldType.DOUBLE, null)), "test"));
+        assertSlug("dev-family-field-name-required", ITParseException.class, () -> deviceFamilyService.validateDataStruct(List.of(
+                field("", DeviceFamilyFieldType.DOUBLE, null)), "test"));
+        assertSlug("dev-family-field-type-invalid", ITParseException.class, () -> deviceFamilyService.validateDataStruct(List.of(
+                field("a", DeviceFamilyFieldType.UNKNOWN, null)), "test"));
+        assertSlug("dev-family-field-aggr-invalid", ITParseException.class, () -> deviceFamilyService.validateDataStruct(List.of(
+                field("a", DeviceFamilyFieldType.DOUBLE, DeviceFamilyAggregation.UNKNOWN)), "test"));
+        assertSlug("dev-family-field-aggr-type", ITParseException.class, () -> deviceFamilyService.validateDataStruct(List.of(
+                field("a", DeviceFamilyFieldType.BOOLEAN, DeviceFamilyAggregation.MAX)), "test"));
+        assertSlug("dev-family-too-many-fields", ITParseException.class, () -> deviceFamilyService.validateDataStruct(List.of(
+                field("a", DeviceFamilyFieldType.DOUBLE, null), field("b", DeviceFamilyFieldType.DOUBLE, null),
+                field("c", DeviceFamilyFieldType.DOUBLE, null), field("d", DeviceFamilyFieldType.DOUBLE, null),
+                field("e", DeviceFamilyFieldType.DOUBLE, null), field("f", DeviceFamilyFieldType.DOUBLE, null)), "test"));
+
+        DevFamilyField array = field("a", DeviceFamilyFieldType.DOUBLE, DeviceFamilyAggregation.SUM);
+        array.setIsArray(true);
+        assertSlug("dev-family-field-aggr-array", ITParseException.class, () -> deviceFamilyService.validateDataStruct(List.of(array), "test"));
+
+        DevFamilyField unit = field("a", DeviceFamilyFieldType.DOUBLE, null);
+        unit.setUnit(DeviceFamilyFieldUnit.UNKNOWN);
+        assertSlug("dev-family-field-unit-invalid", ITParseException.class, () -> deviceFamilyService.validateDataStruct(List.of(unit), "test"));
+    }
+
+    @Test
+    public void testAggregationCompatibility() throws Exception {
+        // Count-like aggregations are accepted on string arrays
+        DevFamilyField f = field("events", DeviceFamilyFieldType.STRING, DeviceFamilyAggregation.COUNT);
+        f.setIsArray(true);
+        assertEquals(1, deviceFamilyService.validateDataStruct(List.of(f), "test").size());
+        assertEquals(1, deviceFamilyService.validateDataStruct(List.of(
+                field("counter", DeviceFamilyFieldType.INTEGER, DeviceFamilyAggregation.COUNTER)), "test").size());
+    }
+
+    // ==========================================================================
+    // Hierarchy, tags, decoder, free text
+
+    @Test
+    public void testHierarchyNormalization() throws Exception {
+        DevFamilyHierarchy h = new DevFamilyHierarchy();
+        h.setVendor("  MileSight  ");
+        h.setType(new ArrayList<>(List.of("Temperature", "temperature", " ", "Humidity")));
+        h.setModel("EM300  TH");
+        DevFamilyHierarchy n = deviceFamilyService.validateHierarchy(h, "test");
+        assertEquals("milesight", n.getVendor());
+        assertEquals(List.of("temperature", "humidity"), n.getType());
+        assertEquals("em300 th", n.getModel());
+        assertEquals("", n.getVersion());
+
+        h.setVendor(null);
+        assertSlug("dev-family-vendor-required", ITParseException.class, () -> deviceFamilyService.validateHierarchy(h, "test"));
+        h.setVendor("vendor#1");
+        assertSlug("dev-family-hierarchy-invalid", ITParseException.class, () -> deviceFamilyService.validateHierarchy(h, "test"));
+        h.setVendor("ok");
+        h.setType(new ArrayList<>(List.of("a", "b", "c", "d")));
+        assertSlug("dev-family-too-many-types", ITParseException.class, () -> deviceFamilyService.validateHierarchy(h, "test"));
+    }
+
+    @Test
+    public void testTags() throws Exception {
+        assertEquals(List.of("indoor", "lorawan"), deviceFamilyService.validateTags(List.of("Indoor", "indoor", "LoRaWAN", ""), "test"));
+        assertSlug("dev-family-too-many-tags", ITParseException.class,
+                () -> deviceFamilyService.validateTags(List.of("a", "b", "c", "d"), "test"));
+        assertSlug("dev-family-tag-invalid", ITParseException.class,
+                () -> deviceFamilyService.validateTags(List.of("bad;tag"), "test"));
+    }
+
+    @Test
+    public void testDecoder() throws Exception {
+        assertEquals(DeviceFamilyDecoderType.OBJECT,
+                deviceFamilyService.validateDecoder(DevFamilyDecoder.newDecoder(DeviceFamilyDecoderType.OBJECT)).getType());
+        assertSlug("dev-family-decoder-required", ITParseException.class, () -> deviceFamilyService.validateDecoder(null));
+        assertSlug("dev-family-decoder-not-impl", ITParseException.class,
+                () -> deviceFamilyService.validateDecoder(DevFamilyDecoder.newDecoder(DeviceFamilyDecoderType.JAVASCRIPT)));
+        assertSlug("dev-family-decoder-invalid", ITParseException.class,
+                () -> deviceFamilyService.validateDecoder(DevFamilyDecoder.newDecoder(DeviceFamilyDecoderType.UNKNOWN)));
+    }
+
+    @Test
+    public void testFreeTextAndInjections() throws Exception {
+        assertEquals("My family", deviceFamilyService.validateName("  My family ", "test"));
+        assertSlug("dev-family-name-required", ITParseException.class, () -> deviceFamilyService.validateName("  ", "test"));
+        assertSlug("dev-family-name-too-long", ITParseException.class, () -> deviceFamilyService.validateName("x".repeat(101), "test"));
+        assertSlug("dev-family-icon-invalid", ITParseException.class, () -> deviceFamilyService.validateIcon("icon<x>", "test"));
+
+        assertSlug("dev-family-suspicious-input", ITHackerException.class,
+                () -> deviceFamilyService.validateDescription("hello <script>alert(1)</script>", "test"));
+        assertSlug("dev-family-suspicious-input", ITHackerException.class,
+                () -> deviceFamilyService.validateName("<img src=x onerror=alert(1)>", "test"));
+        assertSlug("dev-family-suspicious-input", ITHackerException.class,
+                () -> deviceFamilyService.validateTags(List.of("{\"$gt\": \"\"}"), "test"));
+        // A regular description with symbols is accepted
+        assertEquals("Temp < 30 and price $10", deviceFamilyService.validateDescription("Temp < 30 and price $10", "test"));
+    }
+
+    // ==========================================================================
+    // Units and aggregations catalogs
+
+    @Test
+    public void testUnitCatalog() throws Exception {
+        List<DeviceFamilyUnitCategoryResponseItf> all = deviceFamilyService.getUnitCatalog(null);
+        assertEquals(DeviceFamilyUnitCategory.values().length - 1, all.size());
+        int count = 0;
+        for ( DeviceFamilyUnitCategoryResponseItf c : all ) {
+            assertFalse(c.getUnits().isEmpty(), "empty category " + c.getCategory());
+            count += c.getUnits().size();
+        }
+        assertEquals(DeviceFamilyFieldUnit.values().length - 1, count);
+
+        List<DeviceFamilyUnitCategoryResponseItf> temp = deviceFamilyService.getUnitCatalog("Temperature");
+        assertEquals(1, temp.size());
+        assertEquals("dev-unit-cat-temperature", temp.getFirst().getSlug());
+        DeviceFamilyUnitResponseItf celsius = temp.getFirst().getUnits().getFirst();
+        assertEquals("celsius", celsius.getValue());
+        assertEquals("dev-unit-celsius", celsius.getSlug());
+        assertEquals("dev-unit-celsius-note", celsius.getNoteDetail());
+
+        String json = mapper.writeValueAsString(temp);
+        assertTrue(json.contains("\"category\":\"temperature\""));
+        assertTrue(json.contains("\"note-detail\":\"dev-unit-celsius-note\""));
+
+        assertSlug("dev-family-unit-cat-invalid", ITParseException.class, () -> deviceFamilyService.getUnitCatalog("weather"));
+    }
+
+    @Test
+    public void testAggregationCatalog() throws Exception {
+        List<DeviceFamilyAggregationResponseItf> all = deviceFamilyService.getAggregationCatalog();
+        assertEquals(DeviceFamilyAggregation.values().length - 1, all.size());
+        DeviceFamilyAggregationResponseItf avg = all.stream().filter(a -> a.getValue().equals("avg_min_max")).findFirst().orElseThrow();
+        assertEquals("dev-aggr-avg-min-max", avg.getSlug());
+        assertEquals("dev-aggr-avg-min-max-note", avg.getNoteDetail());
+        assertTrue(avg.isNumericOnly());
+        assertFalse(avg.isArrayCompatible());
+        assertTrue(mapper.writeValueAsString(avg).contains("\"note-detail\":\"dev-aggr-avg-min-max-note\""));
+    }
+
+    // ==========================================================================
+    // Group access (hierarchy from the users module)
+
+    private GroupsHierarchySimplified node(String id, GroupsHierarchySimplified... children) {
+        GroupsHierarchySimplified n = new GroupsHierarchySimplified();
+        n.setShortId(id);
+        n.setChildren(new ArrayList<>(List.of(children)));
+        return n;
+    }
+
+    @Test
+    public void testFlattenGroups() {
+        // A > B > C, A > D, and D also given directly (multiple paths to the same group)
+        GroupsHierarchySimplified d = node("D");
+        List<GroupsHierarchySimplified> roots = List.of(node("A", node("B", node("C")), d), d);
+        Set<String> groups = new HashSet<>();
+        DeviceFamilyService.flattenGroups(roots, groups);
+        assertEquals(Set.of("A", "B", "C", "D"), groups);
+
+        groups.clear();
+        DeviceFamilyService.flattenGroups(null, groups);
+        assertTrue(groups.isEmpty());
+    }
+
+    @Test
+    public void testAccessGroups() throws Exception {
+        // Sub-groups of the user groups give access to the shared families
+        when(userGroupRolesService.getAvailableGroups("user", true, true, false))
+                .thenReturn(List.of(node("parent", node("child", node("grandchild")))));
+        assertEquals(Set.of("parent", "child", "grandchild"), deviceFamilyService.getAccessGroups("user", false));
+
+        // Unresolvable hierarchy: no shared access instead of a failure
+        when(userGroupRolesService.getAvailableGroups("broken", true, true, false))
+                .thenThrow(new ITParseException("user-group-missing-elements"));
+        assertTrue(deviceFamilyService.getAccessGroups("broken", false).isEmpty());
+
+        // God admin sees everything, the hierarchy is not computed
+        assertTrue(deviceFamilyService.getAccessGroups("admin", true).isEmpty());
+        verify(userGroupRolesService, never()).getAvailableGroups(eq("admin"), anyBoolean(), anyBoolean(), anyBoolean());
+    }
+
+    @Test
+    public void testTagPrefixValidation() throws Exception {
+        // Prefix is checked before any database access, regex characters are refused
+        ITParseException p = assertThrows(ITParseException.class,
+                () -> deviceFamilyService.getTags("u", false, ".*", null, null, null, null));
+        assertEquals("dev-family-tag-invalid", p.getMessage());
+        assertThrows(ITParseException.class,
+                () -> deviceFamilyService.getTags("u", false, "a".repeat(33), null, null, null, null));
+        ITHackerException h = assertThrows(ITHackerException.class,
+                () -> deviceFamilyService.getTags("u", false, "{\"$where\": 1}", null, null, null, null));
+        assertEquals("dev-family-suspicious-input", h.getMessage());
+        verify(userGroupRolesService, never()).getAvailableGroups(anyString(), anyBoolean(), anyBoolean(), anyBoolean());
+    }
+
+    @Test
+    public void testI18nCoverage() throws Exception {
+        String i18n = Files.readString(Path.of("doc/modules/devices/i18n.md"));
+        ArrayList<String> missing = new ArrayList<>();
+        for ( DeviceFamilyUnitCategory c : DeviceFamilyUnitCategory.values() ) {
+            if ( c == DeviceFamilyUnitCategory.UNKNOWN ) continue;
+            if ( !i18n.contains("\"" + c.getSlug() + "\":") ) missing.add(c.getSlug());
+        }
+        for ( DeviceFamilyFieldUnit u : DeviceFamilyFieldUnit.values() ) {
+            if ( u == DeviceFamilyFieldUnit.UNKNOWN ) continue;
+            if ( !i18n.contains("\"" + u.getSlug() + "\":") ) missing.add(u.getSlug());
+            if ( !i18n.contains("\"" + u.getNoteDetail() + "\":") ) missing.add(u.getNoteDetail());
+        }
+        for ( DeviceFamilyAggregation a : DeviceFamilyAggregation.values() ) {
+            if ( a == DeviceFamilyAggregation.UNKNOWN ) continue;
+            if ( !i18n.contains("\"" + a.getSlug() + "\":") ) missing.add(a.getSlug());
+            if ( !i18n.contains("\"" + a.getNoteDetail() + "\":") ) missing.add(a.getNoteDetail());
+        }
+        assertTrue(missing.isEmpty(), "missing i18n entries: " + missing);
+    }
+
+    @Test
+    public void testSkillI18nSync() throws Exception {
+        // The front-end skill carries its own copy of the translations, it must contain every key of the module
+        String module = Files.readString(Path.of("doc/modules/devices/i18n.md"));
+        String skill = Files.readString(Path.of("doc/modules/devices/skills/skill_device_family_management/assets/i18n.md"));
+        String code = Files.readString(Path.of("doc/modules/devices/skills/skill_device_family_management/assets/device_family.md"));
+        ArrayList<String> missing = new ArrayList<>();
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("^\"([a-z0-9-]+)\":", java.util.regex.Pattern.MULTILINE).matcher(module);
+        int count = 0;
+        while ( m.find() ) {
+            count++;
+            if ( !skill.contains("\"" + m.group(1) + "\":") ) missing.add(m.group(1));
+        }
+        // UI keys used in the skill code examples must be translated too
+        m = java.util.regex.Pattern.compile("'(dev-family-ui-[a-z0-9-]+)'").matcher(code);
+        while ( m.find() ) {
+            if ( !skill.contains("\"" + m.group(1) + "\":") ) missing.add(m.group(1));
+        }
+        assertTrue(count > 400, "module i18n keys not found");
+        assertTrue(missing.isEmpty(), "missing skill i18n entries: " + missing);
+    }
+
+    // ==========================================================================
+
+    @FunctionalInterface
+    private interface Action {
+        void run() throws Exception;
+    }
+
+    private void assertSlug(String slug, Class<? extends Exception> expected, Action action) {
+        Exception x = assertThrows(Exception.class, action::run);
+        assertInstanceOf(expected, x, "unexpected exception " + x.getClass().getSimpleName() + " " + x.getMessage());
+        assertEquals(slug, x.getMessage());
+    }
+}

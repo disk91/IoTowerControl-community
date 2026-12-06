@@ -1,0 +1,478 @@
+## Implementation guide for the device family management feature
+
+## Data structures
+
+```typescript
+/** Visibility of a family */
+export type DeviceFamilyScope = 'personal' | 'shared' | 'public';
+
+/** Type of a data field, 'integer' and 'double' are numeric */
+export type DeviceFamilyFieldType = 'string' | 'integer' | 'double' | 'boolean';
+
+/** Decoder type, only 'object' is implemented */
+export type DeviceFamilyDecoderType = 'object' | 'javascript' | 'yaml_std';
+
+/** Aggregation value, see the /aggregations catalog for labels and constraints */
+export type DeviceFamilyAggregationValue =
+    'none' | 'sum' | 'avg_min_max' | 'min' | 'max' | 'count' | 'count_distinct'
+    | 'first' | 'last' | 'increase' | 'counter';
+
+/** One field of the data model */
+export interface DevFamilyField {
+    /** Field name in the decoded data, unique in the family, ^[A-Za-z0-9_-]+$ */
+    name: string;
+    /** Free text description */
+    description: string;
+    type: DeviceFamilyFieldType;
+    /** True when the field is a list of values of this type */
+    isArray: boolean;
+    /** Unit value from the /units catalog (case-sensitive), 'none' when no unit */
+    unit: string;
+    /** When true, frames without this field are rejected */
+    isMandatory: boolean;
+    aggregation: DeviceFamilyAggregationValue;
+}
+
+/** Decoder configuration */
+export interface DevFamilyDecoder {
+    type: DeviceFamilyDecoderType;
+}
+
+/** Classification, values are normalized to lower case by the backend */
+export interface DevFamilyHierarchy {
+    /** Required */
+    vendor: string;
+    /** Sensor types, 0 to 10 */
+    type: string[];
+    model: string;
+    version: string;
+}
+
+/** A group the family is shared with, name resolved by the backend */
+export interface DeviceFamilyGroup {
+    shortId: string;
+    name: string;
+}
+
+/** Full device family, returned by GET /{id}, POST and PUT */
+export interface DeviceFamily {
+    /** Technical id, never displayed */
+    id: string;
+    /** Structure version */
+    version: number;
+    scope: DeviceFamilyScope;
+    /** Group shortIds ('shared' only). For a non-editable family, only the groups the user can see */
+    sharedWith: string[];
+    /** Group shortIds with their names, same visibility rule as sharedWith */
+    sharedGroups: DeviceFamilyGroup[];
+    /** Owner login (hash), not to be displayed */
+    owner: string;
+    /** True when the user can modify / delete it (owner or god admin) */
+    editable: boolean;
+    name: string;
+    description: string;
+    icon: string;
+    dataStruct: DevFamilyField[];
+    decoder: DevFamilyDecoder;
+    tags: string[];
+    hierarchy: DevFamilyHierarchy;
+    creationOnMs: number;
+    updateOnMs: number;
+}
+
+/** Light family description, element of the search result */
+export interface DeviceFamilyListElement {
+    id: string;
+    scope: DeviceFamilyScope;
+    editable: boolean;
+    name: string;
+    description: string;
+    icon: string;
+    tags: string[];
+    hierarchy: DevFamilyHierarchy;
+    sharedGroups: DeviceFamilyGroup[];
+    updateOnMs: number;
+}
+
+/** One page of search result */
+export interface DeviceFamilyList {
+    families: DeviceFamilyListElement[];
+    /** 0-based page index */
+    page: number;
+    /** Page size actually applied (capped by the server) */
+    size: number;
+    /** Total number of matching families */
+    total: number;
+}
+
+/** Creation body */
+export interface DeviceFamilyCreateBody {
+    scope: DeviceFamilyScope;
+    /** Required for 'shared', must be empty otherwise */
+    sharedWith: string[];
+    name: string;
+    description: string;
+    icon: string;
+    dataStruct: DevFamilyField[];
+    decoder: DevFamilyDecoder;
+    tags: string[];
+    hierarchy: DevFamilyHierarchy;
+}
+
+/** Update body: a null / missing field is left unchanged, a list replaces the stored one */
+export type DeviceFamilyUpdateBody = Partial<{ [K in keyof DeviceFamilyCreateBody]: DeviceFamilyCreateBody[K] | null }>;
+
+/** Search body, empty / null criteria are ignored */
+export interface DeviceFamilySearchBody {
+    scope?: DeviceFamilyScope | null;
+    vendor?: string | null;
+    type?: string | null;
+    model?: string | null;
+    version?: string | null;
+    /** All tags are required (AND) */
+    tags?: string[];
+    /** Case-insensitive partial match on the name */
+    name?: string | null;
+    page: number;
+    size: number;
+}
+
+/** Unit catalog */
+export interface DeviceFamilyUnit {
+    /** Value to store in DevFamilyField.unit (case-sensitive) */
+    value: string;
+    /** i18n key of the unit name */
+    slug: string;
+    /** i18n key of the unit detailed description */
+    'note-detail': string;
+}
+
+export interface DeviceFamilyUnitCategory {
+    /** Category value, e.g. 'temperature', usable as ?category= filter */
+    category: string;
+    /** i18n key of the category name */
+    slug: string;
+    units: DeviceFamilyUnit[];
+}
+
+/** Aggregation catalog */
+export interface DeviceFamilyAggregation {
+    value: DeviceFamilyAggregationValue;
+    slug: string;
+    'note-detail': string;
+    /** Only usable with 'integer' / 'double' fields */
+    numericOnly: boolean;
+    /** Usable on array fields */
+    arrayCompatible: boolean;
+}
+
+/** Group tree returned by GET /users/1.0/groups */
+export interface GroupHierarchy {
+    shortId: string;
+    name: string;
+    description: string;
+    children: GroupHierarchy[];
+    /** Roles given by an ACL on this group, if any */
+    roles: string[];
+    alertGroup: boolean;
+}
+
+/** Error body of every API */
+export interface ActionResult {
+    status: string;
+    /** i18n slug */
+    message: string;
+}
+```
+
+## API client
+
+The example uses `$fetch` (Nuxt / ofetch). `apiBase` and `authHeaders()` come from the application's existing API
+plugin. `204` responses have no body: `$fetch.raw` is used to tell them apart.
+
+```typescript
+const BASE = '/devices/1.0/family';
+
+/** Return the body, or the given default when the server answers 204 No Content */
+async function getOrEmpty<T>(url: string, query: Record<string, any>, empty: T): Promise<T> {
+    const res = await $fetch.raw<T>(apiBase + url, { method: 'GET', query: cleanQuery(query), headers: authHeaders() });
+    return res.status === 204 || res._data == null ? empty : res._data;
+}
+
+/** Remove empty values so they are not sent as criteria */
+function cleanQuery(q: Record<string, any>): Record<string, any> {
+    const r: Record<string, any> = {};
+    for (const k of Object.keys(q)) {
+        if (q[k] !== null && q[k] !== undefined && q[k] !== '') r[k] = q[k];
+    }
+    return r;
+}
+
+export const deviceFamilyApi = {
+
+    create: (body: DeviceFamilyCreateBody) =>
+        $fetch<DeviceFamily>(apiBase + BASE, { method: 'POST', body, headers: authHeaders() }),
+
+    update: (id: string, body: DeviceFamilyUpdateBody) =>
+        $fetch<DeviceFamily>(apiBase + BASE + '/' + encodeURIComponent(id), { method: 'PUT', body, headers: authHeaders() }),
+
+    remove: (id: string) =>
+        $fetch<ActionResult>(apiBase + BASE + '/' + encodeURIComponent(id), { method: 'DELETE', headers: authHeaders() }),
+
+    get: (id: string) =>
+        $fetch<DeviceFamily>(apiBase + BASE + '/' + encodeURIComponent(id), { method: 'GET', headers: authHeaders() }),
+
+    /** 204 is converted into an empty page */
+    async search(body: DeviceFamilySearchBody): Promise<DeviceFamilyList> {
+        const res = await $fetch.raw<DeviceFamilyList>(apiBase + BASE + '/search', { method: 'POST', body, headers: authHeaders() });
+        if (res.status === 204 || res._data == null) return { families: [], page: body.page, size: body.size, total: 0 };
+        return res._data;
+    },
+
+    vendors: () => getOrEmpty<string[]>(BASE + '/hierarchy/vendors', {}, []),
+    types: (vendor?: string) => getOrEmpty<string[]>(BASE + '/hierarchy/types', { vendor }, []),
+    models: (vendor?: string, type?: string) => getOrEmpty<string[]>(BASE + '/hierarchy/models', { vendor, type }, []),
+    versions: (vendor?: string, type?: string, model?: string) =>
+        getOrEmpty<string[]>(BASE + '/hierarchy/versions', { vendor, type, model }, []),
+    tags: (prefix?: string, vendor?: string, type?: string, model?: string) =>
+        getOrEmpty<string[]>(BASE + '/tags', { prefix, vendor, type, model }, []),
+
+    units: (category?: string) =>
+        $fetch<DeviceFamilyUnitCategory[]>(apiBase + BASE + '/units', { method: 'GET', query: cleanQuery({ category }), headers: authHeaders() }),
+    aggregations: () =>
+        $fetch<DeviceFamilyAggregation[]>(apiBase + BASE + '/aggregations', { method: 'GET', headers: authHeaders() }),
+
+    groups: () =>
+        $fetch<GroupHierarchy[]>(apiBase + '/users/1.0/groups', { method: 'GET', headers: authHeaders() }),
+};
+
+/** Extract the i18n slug of an API error, 'dev-family-ui-error-generic' when there is none */
+export function apiErrorSlug(e: any): string {
+    return e?.data?.message ?? 'dev-family-ui-error-generic';
+}
+```
+
+## Helpers
+
+```typescript
+const NUMERIC_TYPES: DeviceFamilyFieldType[] = ['integer', 'double'];
+
+/** Aggregations usable for a field, according to its type and array flag */
+export function allowedAggregations(
+    catalog: DeviceFamilyAggregation[], type: DeviceFamilyFieldType, isArray: boolean
+): DeviceFamilyAggregation[] {
+    return catalog.filter(a =>
+        (!a.numericOnly || NUMERIC_TYPES.includes(type)) && (!isArray || a.arrayCompatible));
+}
+
+/** Call after a type / array change: returns true when the aggregation had to be reset */
+export function fixAggregation(field: DevFamilyField, catalog: DeviceFamilyAggregation[]): boolean {
+    if (allowedAggregations(catalog, field.type, field.isArray).some(a => a.value === field.aggregation)) return false;
+    field.aggregation = 'none';
+    return true;
+}
+
+/** Find a unit and its category in the cached catalog (for the label of the selected value) */
+export function findUnit(catalog: DeviceFamilyUnitCategory[], value: string) {
+    for (const c of catalog) {
+        const u = c.units.find(x => x.value === value);
+        if (u) return { category: c, unit: u };
+    }
+    return null;
+}
+
+/** Options for a grouped select: one group per category, translated labels */
+export function unitSelectGroups(catalog: DeviceFamilyUnitCategory[], t: (k: string) => string) {
+    return catalog.map(c => ({
+        label: t(c.slug),
+        items: c.units.map(u => ({ value: u.value, label: t(u.slug), description: t(u['note-detail']) })),
+    }));
+}
+
+/** One line hierarchy for the list table: vendor / types / model / version */
+export function formatHierarchy(h: DevFamilyHierarchy): string {
+    return [h.vendor, (h.type ?? []).join(', '), h.model, h.version].filter(v => v && v.length > 0).join(' / ');
+}
+
+/** Remove the personal virtual groups ('user_' prefix) from the group tree, keeping their children */
+export function shareableGroups(tree: GroupHierarchy[]): GroupHierarchy[] {
+    const res: GroupHierarchy[] = [];
+    for (const g of tree) {
+        const children = shareableGroups(g.children ?? []);
+        if (g.shortId.startsWith('user_')) res.push(...children);
+        else res.push({ ...g, children });
+    }
+    return res;
+}
+
+/** Display name of a shared group: tree first, then the name sent by the backend, then the id */
+export function groupName(shortId: string, tree: GroupHierarchy[], sharedGroups: DeviceFamilyGroup[]): string {
+    const walk = (nodes: GroupHierarchy[]): string | null => {
+        for (const n of nodes) {
+            if (n.shortId === shortId) return n.name;
+            const c = walk(n.children ?? []);
+            if (c) return c;
+        }
+        return null;
+    };
+    return walk(tree) ?? sharedGroups.find(g => g.shortId === shortId)?.name ?? shortId;
+}
+
+/** Card of the form where an API error slug must be displayed */
+export function errorCard(slug: string): 'general' | 'classification' | 'sharing' | 'model' | 'decoder' | 'toast' {
+    if (/^dev-family-(name|desc|icon)-/.test(slug)) return 'general';
+    if (/^dev-family-(vendor|hierarchy|tag)-|^dev-family-too-many-(types|tags)$/.test(slug)) return 'classification';
+    if (/^dev-family-(scope|shared|group)-/.test(slug)) return 'sharing';
+    if (/^dev-family-field-|^dev-family-too-many-fields$/.test(slug)) return 'model';
+    if (/^dev-family-decoder-/.test(slug)) return 'decoder';
+    return 'toast';
+}
+```
+
+## Client-side validation
+
+```typescript
+const TOKEN = /^[a-z0-9][a-z0-9 _.+\/-]*$/;
+const FIELD_NAME = /^[A-Za-z0-9_-]+$/;
+const ICON = /^[A-Za-z0-9_:.\/-]*$/;
+
+/** Normalize like the backend does for vendor / type / model / version / tag */
+export const normalizeToken = (s: string) => (s ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+
+/** Returns a map input-key → i18n slug, empty when the form is valid */
+export function validateFamily(f: DeviceFamilyCreateBody): Record<string, string> {
+    const e: Record<string, string> = {};
+    const name = (f.name ?? '').trim();
+    if (!name) e.name = 'dev-family-name-required';
+    else if (name.length > 100) e.name = 'dev-family-name-too-long';
+    else if (/[\r\n]/.test(name)) e.name = 'dev-family-name-invalid';
+    if ((f.description ?? '').length > 2000) e.description = 'dev-family-desc-too-long';
+    if ((f.icon ?? '').length > 64 || !ICON.test(f.icon ?? '')) e.icon = 'dev-family-icon-invalid';
+
+    const vendor = normalizeToken(f.hierarchy.vendor);
+    if (!vendor) e.vendor = 'dev-family-vendor-required';
+    for (const [k, v] of [['vendor', vendor], ['model', normalizeToken(f.hierarchy.model)], ['version', normalizeToken(f.hierarchy.version)]]) {
+        if (v && v.length > 64) e[k] = 'dev-family-hierarchy-too-long';
+        else if (v && !TOKEN.test(v)) e[k] = 'dev-family-hierarchy-invalid';
+    }
+    const types = [...new Set((f.hierarchy.type ?? []).map(normalizeToken).filter(t => t))];
+    if (types.length > 10) e.types = 'dev-family-too-many-types';
+    if (types.some(t => t.length > 64 || !TOKEN.test(t))) e.types = 'dev-family-hierarchy-invalid';
+
+    const tags = [...new Set((f.tags ?? []).map(normalizeToken).filter(t => t))];
+    if (tags.length > 20) e.tags = 'dev-family-too-many-tags';
+    if (tags.some(t => t.length > 32)) e.tags = 'dev-family-tag-too-long';
+    else if (tags.some(t => !TOKEN.test(t))) e.tags = 'dev-family-tag-invalid';
+
+    if (f.scope === 'shared') {
+        if (!f.sharedWith?.length) e.sharedWith = 'dev-family-shared-empty';
+        else if (f.sharedWith.length > 20) e.sharedWith = 'dev-family-shared-too-many';
+        else if (f.sharedWith.some(g => g.startsWith('user_'))) e.sharedWith = 'dev-family-group-virtual';
+    }
+
+    if ((f.dataStruct ?? []).length > 200) e.dataStruct = 'dev-family-too-many-fields';
+    const seen = new Set<string>();
+    f.dataStruct.forEach((d, i) => {
+        const n = (d.name ?? '').trim();
+        if (!n) e['field.' + i + '.name'] = 'dev-family-field-name-required';
+        else if (n.length > 64) e['field.' + i + '.name'] = 'dev-family-field-name-long';
+        else if (!FIELD_NAME.test(n)) e['field.' + i + '.name'] = 'dev-family-field-name-invalid';
+        else if (seen.has(n)) e['field.' + i + '.name'] = 'dev-family-field-name-dup';
+        seen.add(n);
+        if ((d.description ?? '').length > 500) e['field.' + i + '.description'] = 'dev-family-field-desc-long';
+        if (!d.type) e['field.' + i + '.type'] = 'dev-family-field-type-invalid';
+    });
+
+    if (f.decoder?.type !== 'object') e.decoder = 'dev-family-decoder-not-impl';
+    return e;
+}
+```
+
+Aggregation coherence is guaranteed by `allowedAggregations` / `fixAggregation` in the editor, so no extra check is
+needed before saving.
+
+## Building the bodies
+
+```typescript
+/** Empty form for the creation mode */
+export function newFamilyForm(): DeviceFamilyCreateBody {
+    return {
+        scope: 'personal', sharedWith: [], name: '', description: '', icon: '',
+        dataStruct: [], decoder: { type: 'object' }, tags: [],
+        hierarchy: { vendor: '', type: [], model: '', version: '' },
+    };
+}
+
+/** New data model row */
+export function newField(): DevFamilyField {
+    return { name: '', description: '', type: 'double', isArray: false, unit: 'none', isMandatory: false, aggregation: 'none' };
+}
+
+/** Form loaded from an existing family (edition) */
+export function formFromFamily(f: DeviceFamily): DeviceFamilyCreateBody {
+    return {
+        scope: f.scope, sharedWith: [...(f.sharedWith ?? [])], name: f.name, description: f.description ?? '',
+        icon: f.icon ?? '', dataStruct: f.dataStruct.map(d => ({ ...d })), decoder: { ...f.decoder },
+        tags: [...(f.tags ?? [])],
+        hierarchy: { ...f.hierarchy, type: [...(f.hierarchy.type ?? [])] },
+    };
+}
+
+/** The update sends every field: the server checks the rights again only for what changed */
+export function updateBodyFromForm(f: DeviceFamilyCreateBody): DeviceFamilyUpdateBody {
+    return { ...f, sharedWith: f.scope === 'shared' ? f.sharedWith : [] };
+}
+```
+
+## Save flow
+
+```typescript
+async function save() {
+    errors.value = validateFamily(form.value);
+    if (Object.keys(errors.value).length > 0) return;
+    saving.value = true;
+    try {
+        if (isCreation.value) {
+            const created = await deviceFamilyApi.create({
+                ...form.value, sharedWith: form.value.scope === 'shared' ? form.value.sharedWith : [],
+            });
+            toast.add({ title: t('dev-family-ui-created') });
+            await navigateTo('/devices/families/' + created.id);
+        } else {
+            const updated = await deviceFamilyApi.update(familyId.value, updateBodyFromForm(form.value));
+            form.value = formFromFamily(updated);
+            toast.add({ title: t('dev-family-ui-saved') });
+        }
+    } catch (e: any) {
+        const slug = apiErrorSlug(e);
+        if (slug === 'dev-family-update-conflict') conflictModal.value = true;            // offer to reload
+        else if (e?.response?.status === 404) await navigateTo('/devices/families');
+        else {
+            const card = errorCard(slug);
+            if (card === 'toast') toast.add({ title: t(slug), color: 'error' });
+            else cardErrors.value[card] = slug;                                              // displayed in the card
+        }
+    } finally {
+        saving.value = false;
+    }
+}
+```
+
+## Cascading hierarchy filters (list page)
+
+```typescript
+const criteria = reactive({ vendor: '', type: '', model: '', version: '', tags: [] as string[], name: '' });
+const options = reactive({ vendors: [] as string[], types: [] as string[], models: [] as string[], versions: [] as string[] });
+
+async function onLevelChange(level: 'vendor' | 'type' | 'model' | 'version') {
+    // Clear the levels below the changed one, then reload their options
+    const order = ['vendor', 'type', 'model', 'version'] as const;
+    for (const l of order.slice(order.indexOf(level) + 1)) (criteria as any)[l] = '';
+    const v = criteria.vendor || undefined, ty = criteria.type || undefined, m = criteria.model || undefined;
+    if (level === 'vendor') options.types = await deviceFamilyApi.types(v);
+    if (level === 'vendor' || level === 'type') options.models = await deviceFamilyApi.models(v, ty);
+    if (level !== 'version') options.versions = await deviceFamilyApi.versions(v, ty, m);
+    page.value = 0;
+    await runSearch();
+}
+```

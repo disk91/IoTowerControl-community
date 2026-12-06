@@ -143,3 +143,52 @@ To enable simple, hierarchical search, it will be possible to query the list of 
 types for a given vendor, and finally retrieve the possible models for a given vendor/type pair, then perform a search 
 using the vendor, type, and model as criteria, or using only one or two of these elements, or any subset of them. 
 
+
+### Implementation
+
+#### API endpoints
+
+All endpoints are under `/devices/1.0/family` and require `ROLE_LOGIN_COMPLETE`.
+
+| Method | Path | Role | Description |
+|---|---|---|---|
+| POST | (root) | `ROLE_DEVICE_ADMIN` or `ROLE_GOD_ADMIN` | Create a device family (`DeviceFamilyCreateBody`), 201 |
+| PUT | `/{id}` | `ROLE_DEVICE_ADMIN` or `ROLE_GOD_ADMIN` | Update a device family (`DeviceFamilyUpdateBody`, null fields unchanged), owner or god admin |
+| DELETE | `/{id}` | `ROLE_DEVICE_ADMIN` or `ROLE_GOD_ADMIN` | Delete a device family, owner or god admin, refused when devices use it |
+| GET | `/{id}` | any | Get a device family accessible to the requester |
+| POST | `/search` | any | Search accessible families by vendor, type, model, version, tags (all), name (contains), scope; paginated, 204 when empty |
+| GET | `/hierarchy/vendors` | any | Distinct vendors of the accessible families |
+| GET | `/hierarchy/types?vendor=` | any | Distinct types, optionally for a vendor |
+| GET | `/hierarchy/models?vendor=&type=` | any | Distinct models, optionally for a vendor / type |
+| GET | `/hierarchy/versions?vendor=&type=&model=` | any | Distinct versions, optionally for a vendor / type / model |
+| GET | `/tags?prefix=&vendor=&type=&model=` | any | Distinct tags of the accessible families (search helper), optional prefix and hierarchy restriction, size limited by `devices.family.tags.list.max` |
+| GET | `/units?category=` | any | Units grouped by category, each with `value`, `slug` and `note-detail` i18n keys; optional category filter |
+| GET | `/aggregations` | any | Aggregation types with `value`, `slug`, `note-detail`, `numericOnly`, `arrayCompatible` |
+
+Error slugs are listed in [i18n.md](./i18n.md), examples in [device-family-test.http](./device-family-test.http).
+
+#### Business rules
+
+- **Personal** scope: any device admin; only the owner can read it.
+- **Shared** scope: requires `ROLE_GROUP_ADMIN` (or god admin). Each group added must be a group the requester belongs to
+  directly (with the global group admin or device admin role) or through an ACL with `ROLE_GROUP_ADMIN` or `ROLE_DEVICE_ADMIN`.
+  Personal (virtual) groups are refused. Groups already shared are not re-verified on update, so removing a group is always possible.
+  A user can read a family shared with any group returned by `UserGroupRolesService.getAvailableGroups()`
+  (its groups and ACL groups, or the apikey ACL groups, with all their sub-groups). No access list is stored in the family.
+  Responses carry `sharedGroups` (`shortId` + `name`) for display: all the groups for the owner and god admins,
+  only the groups the requester can access otherwise (`sharedWith` is restricted the same way).
+- **Public** scope: requires `ROLE_GOD_ADMIN`; readable by everyone.
+- God admin can read, update and delete every family, and bypasses the group checks.
+- Requests made with an API key only see the families shared with the API key ACL groups.
+- Hierarchy values and tags are free-form, normalized to lower case (trimmed, spaces collapsed) so the lists stay consistent.
+- Data fields: unique names (`[A-Za-z0-9_-]`), `unit` and `aggregation` default to `none`. `sum`, `avg_min_max`, `min`, `max`,
+  `increase`, `counter` require an `integer` / `double` non-array field; arrays accept `none`, `count`, `first`, `last`.
+- Only the `object` decoder is accepted for now.
+- Units are grouped in categories (`DeviceFamilyUnitCategory`). i18n keys are derived from the enum constant names:
+  `dev-unit-cat-<category>`, `dev-unit-<unit>` / `dev-unit-<unit>-note`, `dev-aggr-<aggregation>` / `dev-aggr-<aggregation>-note`.
+  A unit test fails when one of these keys is missing in [i18n.md](./i18n.md).
+- Enum values unknown to the platform are rejected with a dedicated error. Enums are stored by constant name in
+  the database, so the JSON label can change without migration. Adding a unit only requires adding a constant to `DeviceFamilyFieldUnit`.
+- Limits (lengths, number of fields, tags, groups, page size) are configurable in `devices.properties` (`devices.family.*`).
+- Concurrent modifications are detected with optimistic locking (`dev-family-update-conflict`).
+- Script / markup / NoSQL operator injection attempts are logged and answered with 418.

@@ -43,10 +43,10 @@ public class DevicesConfig {
         return (commonServiceId.isEmpty())?"83DZqvwbXzmtllVq":commonServiceId;
     }
 
-    @Value("${devices.integration.medium:memory}")
-    protected String devicesIntegrationMedium;
-    public String getDevicesIntegrationMedium() {
-        return devicesIntegrationMedium;
+    @Value("${devices.intracom.medium:memory}")
+    protected String devicesIntracomMedium;
+    public String getDevicesIntracomMedium() {
+        return devicesIntracomMedium;
     }
 
 
@@ -93,6 +93,119 @@ public class DevicesConfig {
     protected String devicesNwkIdCacheLogPeriod;
     public String getDevicesNwkIdCacheLogPeriod() {
         return devicesNwkIdCacheLogPeriod;
+    }
+
+
+    // --------------------------------------------
+    // Device Family Cache
+    // --------------------------------------------
+
+    @Value("${devices.family.cache.max.size:500}")
+    protected int devicesFamilyCacheMaxSize;
+    public int getDevicesFamilyCacheMaxSize() {
+        return devicesFamilyCacheMaxSize;
+    }
+
+    @Value("${devices.family.cache.expiration_s:0}")
+    protected int devicesFamilyCacheExpiration;
+    public int getDevicesFamilyCacheExpiration() {
+        return devicesFamilyCacheExpiration;
+    }
+
+    @Value("${devices.family.cache.log.period:PT24H}")
+    protected String devicesFamilyCacheLogPeriod;
+    public String getDevicesFamilyCacheLogPeriod() {
+        return devicesFamilyCacheLogPeriod;
+    }
+
+
+    // --------------------------------------------
+    // Device Family validation rules
+    // --------------------------------------------
+
+    @Value("${devices.family.name.max.length:100}")
+    protected int devicesFamilyNameMaxLength;
+    public int getDevicesFamilyNameMaxLength() {
+        return devicesFamilyNameMaxLength;
+    }
+
+    @Value("${devices.family.description.max.length:2000}")
+    protected int devicesFamilyDescriptionMaxLength;
+    public int getDevicesFamilyDescriptionMaxLength() {
+        return devicesFamilyDescriptionMaxLength;
+    }
+
+    @Value("${devices.family.icon.max.length:64}")
+    protected int devicesFamilyIconMaxLength;
+    public int getDevicesFamilyIconMaxLength() {
+        return devicesFamilyIconMaxLength;
+    }
+
+    @Value("${devices.family.shared.max.groups:20}")
+    protected int devicesFamilySharedMaxGroups;
+    public int getDevicesFamilySharedMaxGroups() {
+        return devicesFamilySharedMaxGroups;
+    }
+
+    @Value("${devices.family.fields.max:200}")
+    protected int devicesFamilyFieldsMax;
+    public int getDevicesFamilyFieldsMax() {
+        return devicesFamilyFieldsMax;
+    }
+
+    @Value("${devices.family.field.name.max.length:64}")
+    protected int devicesFamilyFieldNameMaxLength;
+    public int getDevicesFamilyFieldNameMaxLength() {
+        return devicesFamilyFieldNameMaxLength;
+    }
+
+    @Value("${devices.family.field.description.max.length:500}")
+    protected int devicesFamilyFieldDescriptionMaxLength;
+    public int getDevicesFamilyFieldDescriptionMaxLength() {
+        return devicesFamilyFieldDescriptionMaxLength;
+    }
+
+    @Value("${devices.family.tags.max:20}")
+    protected int devicesFamilyTagsMax;
+    public int getDevicesFamilyTagsMax() {
+        return devicesFamilyTagsMax;
+    }
+
+    @Value("${devices.family.tag.max.length:32}")
+    protected int devicesFamilyTagMaxLength;
+    public int getDevicesFamilyTagMaxLength() {
+        return devicesFamilyTagMaxLength;
+    }
+
+    @Value("${devices.family.hierarchy.max.length:64}")
+    protected int devicesFamilyHierarchyMaxLength;
+    public int getDevicesFamilyHierarchyMaxLength() {
+        return devicesFamilyHierarchyMaxLength;
+    }
+
+    @Value("${devices.family.hierarchy.types.max:10}")
+    protected int devicesFamilyHierarchyTypesMax;
+    public int getDevicesFamilyHierarchyTypesMax() {
+        return devicesFamilyHierarchyTypesMax;
+    }
+
+    @Value("${devices.family.search.default.page.size:50}")
+    protected int devicesFamilySearchDefaultPageSize;
+    public int getDevicesFamilySearchDefaultPageSize() {
+        return devicesFamilySearchDefaultPageSize;
+    }
+
+    @Value("${devices.family.search.max.page.size:200}")
+    protected int devicesFamilySearchMaxPageSize;
+    public int getDevicesFamilySearchMaxPageSize() {
+        return devicesFamilySearchMaxPageSize;
+    }
+
+    // Max number of tags returned by the tag list API (search helper)
+    @Value("${devices.family.tags.list.max:500}")
+    protected int devicesFamilyTagsListMax;
+    public int getDevicesFamilyTagsListMax() {
+        return devicesFamilyTagsListMax;
     }
 
 }

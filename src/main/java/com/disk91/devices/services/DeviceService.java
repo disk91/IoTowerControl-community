@@ -44,6 +44,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static com.disk91.devices.integration.DeviceActions.DEVICES_ACTION_FLUSH_CACHE_DEVICE;
+import static com.disk91.devices.integration.DeviceActions.DEVICES_ACTION_FLUSH_CACHE_FAMILY;
 
 @Service
 public class DeviceService {
@@ -68,6 +69,9 @@ public class DeviceService {
     protected DeviceCache deviceCache;
 
     @Autowired
+    protected DeviceFamilyCache deviceFamilyCache;
+
+    @Autowired
     protected IntegrationService integrationService;
 
     @PostConstruct
@@ -84,6 +88,14 @@ public class DeviceService {
                                 deviceCache.flushDevice(devEUI);
                                 // terminate the action
                                 q.setResponse(ActionResult.OK("Device cache flushed")); // fire & forget, success on every actions
+                                q.setResult(null);
+                                q.setState(IntegrationQuery.QueryState.STATE_DONE);
+                                q.setResponse_ts(Now.NanoTime());
+                            } else if ( q.getAction() == DEVICES_ACTION_FLUSH_CACHE_FAMILY.ordinal() ) {
+                                String familyId = (String) q.getQuery();
+                                deviceFamilyCache.flushFamilyLocal(familyId);
+                                // terminate the action
+                                q.setResponse(ActionResult.OK("Device family cache flushed")); // fire & forget, success on every actions
                                 q.setResult(null);
                                 q.setState(IntegrationQuery.QueryState.STATE_DONE);
                                 q.setResponse_ts(Now.NanoTime());

@@ -70,5 +70,12 @@ public interface DevicesRepository extends MongoRepository<Device,String> {
     @Query(value = "{ 'attributes': { $elemMatch: { 'type': ?0, 'params.key': ?1, 'params.values' : ?2 } } }")
     List<Device> findDevicesByAttribute(String type, String key, String value);
 
+    /**
+     * Count the devices associated to a given device family
+     * @param familyId - device family id
+     * @return number of devices using this family
+     */
+    long countDevicesByFamilyId(String familyId);
+
 
 }

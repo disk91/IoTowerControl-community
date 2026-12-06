@@ -2,8 +2,10 @@ package com.disk91;
 
 import com.disk91.capture.tests.CaptureTestsService;
 import com.disk91.common.config.CommonConfig;
+import com.disk91.common.tests.CommonTestsService;
 import com.disk91.common.tests.LLMTestsService;
 import com.disk91.common.tools.exceptions.ITParseException;
+import com.disk91.devices.tests.DevicesTestsService;
 import com.disk91.integration.tests.IntegrationTestsService;
 import com.disk91.tickets.tests.TicketsTestsService;
 import com.disk91.users.tests.UsersTestsService;
@@ -71,6 +73,9 @@ public class ItcApplication implements CommandLineRunner, ExitCodeGenerator {
     public static final String ANSI_BLUE = "\u001B[34m";
 
     @Autowired
+    protected CommonTestsService commonTestsService;
+
+    @Autowired
     protected UsersTestsService usersTestsService;
 
     @Autowired
@@ -85,11 +90,21 @@ public class ItcApplication implements CommandLineRunner, ExitCodeGenerator {
     @Autowired
     protected LLMTestsService llmTestsService;
 
+    @Autowired
+    protected DevicesTestsService devicesTestsService;
+
     protected void testsExecution() {
         if ( commonConfig.isCommonTestEnabled() ) {
             System.out.println(ANSI_BLUE+"================ Running Tests ========================"+ANSI_RESET);
+            // Background tasks check this flag to not interfere with the tests
+            commonTestsService.setFunctionalTestsRunning(true);
             try {
                 usersTestsService.runTests();
+                try {
+                    devicesTestsService.runTests();
+                } finally {
+                    devicesTestsService.cleanTests();
+                }
                 captureTestsService.runTests();
                 integrationTestsService.runTests();
                 ticketsTestsService.runTests();
@@ -106,6 +121,8 @@ public class ItcApplication implements CommandLineRunner, ExitCodeGenerator {
                 System.out.println(ANSI_RED+"[ERROR] "+e.getMessage()+ANSI_RESET);
                 System.out.println(ANSI_RED+"================ TESTS FAILED ========================"+ANSI_RESET);
                 exit();
+            } finally {
+                commonTestsService.setFunctionalTestsRunning(false);
             }
         }
     }

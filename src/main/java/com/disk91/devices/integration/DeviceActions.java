@@ -21,4 +21,5 @@ package com.disk91.devices.integration;
 
 public enum DeviceActions {
     DEVICES_ACTION_FLUSH_CACHE_DEVICE,
+    DEVICES_ACTION_FLUSH_CACHE_FAMILY,
 }

@@ -44,7 +44,6 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 import java.time.Duration;
-import java.util.HashMap;
 import java.util.List;
 
 import static com.disk91.devices.integration.DeviceActions.DEVICES_ACTION_FLUSH_CACHE_DEVICE;
@@ -216,7 +215,7 @@ public class DeviceCache {
         iq.setType(IntegrationQuery.QueryType.TYPE_BROADCAST);
         iq.setAction(DEVICES_ACTION_FLUSH_CACHE_DEVICE.ordinal());
         iq.setQuery(d);
-        iq.setRoute(IntegrationQuery.getRoutefromRouteString(deviceConfig.getDevicesIntegrationMedium()));
+        iq.setRoute(IntegrationQuery.getRoutefromRouteString(deviceConfig.getDevicesIntracomMedium()));
         try {
             integrationService.processQuery(iq);
         } catch (ITOverQuotaException ignored) {}
