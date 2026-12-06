@@ -27,7 +27,7 @@ server {
     ssl_certificate /etc/nginx/ssl/live/${DOMAIN_NAME}/fullchain.pem;
     ssl_certificate_key /etc/nginx/ssl/live/${DOMAIN_NAME}/privkey.pem;
 
-    location ~ ^(/qc/|/webjars|/api/|/front/|/users/|/devices/) {
+    location ~ ^/(qc|webjars|api|users|devices|alerts|groups|capture|audit|files|common)/ {
          proxy_pass http://backend$request_uri;
          proxy_redirect  off;
          proxy_set_header   X-Real-IP $remote_addr;

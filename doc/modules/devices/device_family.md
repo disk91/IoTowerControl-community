@@ -108,6 +108,16 @@ In general, a device family is read-only for users who are not its creators.
 }
 ```
 
+### Fields
+
+For fields, some are received directly from the devices. These fields have a description, but descriptions can also be 
+provided for fields that are calculated. At this stage, there are no functions yet to perform these calculations automatically.
+
+The goal is that, when representing information for a device, it will also be possible to query the database for 
+calculated fields. This structure therefore defines all fields that can be calculated and displayed for a device.
+
+The field name must be unique within the structure, as it will be the ID used to reference it. This field must not contain spaces. 
+
 ### APIs
 
 #### Device Family Creation

@@ -4,7 +4,7 @@ description: A skill to build the device family management pages (list, search, 
 license: GPL-3.0
 metadata:
   author: "disk91"
-  version: "1.0.0"
+  version: "1.1.0"
 ---
 
 # Device Family Management
@@ -35,6 +35,40 @@ screen needs to let the user pick a family (the list page search mechanisms can 
 Examples are written in TypeScript for Nuxt 4 / Nuxt UI but can be adapted to any framework. Every API returns an
 error with the `ActionResult` structure `{ "status": "...", "message": "<i18n slug>" }`; the `message` is always an
 i18n key of [assets/i18n.md](assets/i18n.md) and must be displayed translated.
+
+### Integration checklist (read first)
+
+Follow the conventions of the host application (its `CLAUDE.md` / development guide) and reuse what exists: one
+type file, one API plugin, one i18n file pair and one components folder for the module, pages built like the
+other list / form pages (e.g. files or alert management). Points that broke a first implementation:
+
+1. **Translation files before configuration.** Create the module's translation file for **every** locale (e.g.
+   `i18n/en/devices.json` and `i18n/fr/devices.json`) **before** registering it in the i18n configuration
+   (`nuxt.config.ts` `fileNames`). A running dev server reloads on the configuration change and crashes with
+   `ENOENT` on a missing locale file; it then stays stuck on that error (keeping its port) until restarted.
+2. **Same key set in every locale.** Every key exists in every language; check it with a script after editing.
+   Keys contain dashes: build them as `t('<module>.' + slug)`, never `$t('module.dev-family-x')` written by hand
+   with a typo. Keys built dynamically (`dev-family-ui-type-<type>`, `dev-family-ui-scope-<scope>`,
+   `dev-family-ui-decoder-<decoder>`, `dev-family-type-std-<type>`…) must all exist too.
+3. **Missing keys of reused components.** A reused component may reference a key that was never defined (the group
+   picker used `common.noGroups`): grep the `t('…')` keys of every component you reuse and add the missing ones in
+   all locales.
+4. **Role flags.** The menu and the scope options need two flags in the application store: *device admin*
+   (`ROLE_DEVICE_ADMIN` or `ROLE_GOD_ADMIN`) and *god admin* (`ROLE_GOD_ADMIN`), plus the existing *group admin*.
+   Set them from the JWT roles **everywhere** the other role flags are set (login **and** session upgrade / token
+   renewal), add them to the store reset. When the store is not persisted, the flags only exist after a fresh
+   login: to test, log in again rather than reloading a page.
+5. **Menu entry.** Add it in the main layout next to the other device / alert entries, guarded by the device admin
+   flag, with an icon (e.g. `i-lucide-cpu`) and the menu label in the common translation file of every locale.
+6. **Group picker reuse.** Reuse the existing hierarchical group multi-select. It typically needs two backward
+   compatible additions: a `disabled` prop (read-only mode) and a way to keep **selected groups missing from the
+   user's tree** (shared by someone else) instead of dropping them, named from `sharedGroups` (`extraGroups` prop).
+   Check that the other pages using the component still behave the same.
+7. **Same page for `/new` and `/{id}`.** After a creation, `router.replace` to the new id: the component is reused,
+   so watch the id param and reload the family.
+8. **Wording.** French UI uses "famille d'objets" for device family and "objets" for devices.
+9. **Type check** the new files (e.g. `npx vue-tsc --noEmit`) after the dev server regenerated its auto-import
+   types; grouped select items with label rows usually need a loose type (`any[]`) for `value-key`.
 
 ---
 
@@ -100,7 +134,11 @@ accessible to the user, restricted by the levels selected above it:
   user typed as `prefix` (lower case, debounced 300 ms) and the current hierarchy selection so only relevant tags
   are suggested. `204` means no suggestion.
 - The search requires **all** the selected tags (AND).
-- The tag list is limited in size by the backend; always rely on the prefix to refine.
+- The tag list is limited in size by the backend; always rely on the prefix to refine. The backend already filters
+  by prefix: disable the component's own filtering (Nuxt UI `ignore-filter`) and keep the selected tags in the
+  items so their badges stay displayed.
+- Each hierarchy dropdown has a clear button and an "All" placeholder; it shows only the values (no free text): the
+  list page searches existing values, unlike the form which accepts new ones.
 
 ### Search call and pagination
 
@@ -111,7 +149,9 @@ caps it, 200 by default).
 - Response **`204`** (no body) means no family matches: show an empty state ("No device family matches your
   criteria") with the **New device family** button.
 - Any criterion change resets `page` to `0`. Keep the criteria and the page in the URL query so the browser back
-  button and page reload restore the same view.
+  button and page reload restore the same view (`router.replace` with the query; read it back on mount, tags as a
+  repeated parameter `?tags=a&tags=b`, a single value comes back as a string).
+- The pagination component is usually 1-based while the API is 0-based: convert both ways.
 
 ### Table columns
 
@@ -124,7 +164,8 @@ caps it, 200 by default).
 | Groups | names of `sharedGroups` (badges), only for `shared` families; empty otherwise |
 | Actions | **Delete** button (trash icon) when `editable` |
 
-- The family `id` is **never displayed**; it is only used for navigation and API calls.
+- The family `id` is **never displayed**; it is only used for navigation and API calls (and as the table row id).
+- The Delete button stops the click propagation, otherwise it also opens the row.
 - Clicking a row opens the form: in **edition** mode when `editable`, in **read-only presentation** mode otherwise.
 - `sharedGroups` only contains the groups the user is allowed to see (all of them for the owner and god admins).
 
@@ -144,7 +185,11 @@ caps it, 200 by default).
 
 - Creation: empty form, scope `personal`, decoder `object`, no field.
 - Edition / presentation: load with `GET /devices/1.0/family/{id}`. When the response `editable` is `false`,
-  render the same layout **read-only** (inputs disabled, no Save button, no add / remove / reorder controls).
+  render the same layout **read-only** (inputs disabled, no Save button, no add / remove / reorder controls) with a
+  notice at the top ("you can't edit this family"). Every reusable component of the form (icon picker, badge
+  inputs, group picker, data model editor) takes a `disabled` / `readonly` prop; help texts and the data model
+  explanation are hidden in this mode.
+- A 404 shows a "not found" view with a button back to the list; a load error shows the message with **Retry**.
 - On page load, also load the catalogs once (they can be cached for the whole session):
   `GET /devices/1.0/family/units`, `GET /devices/1.0/family/aggregations`, and, when the user can share,
   `GET /users/1.0/groups`.
@@ -157,23 +202,70 @@ The form is organized in cards:
 |---|---|---|
 | Name | text | required, max 100 characters, single line |
 | Description | textarea | optional, max 2000 characters |
-| Icon | icon picker or text | optional, max 64 characters, letters, digits and `_ : . / -` only |
+| Icon | **icon grid picker** (never a text input) | optional, max 64 characters, letters, digits and `_ : . / -` only |
+
+#### Icon picker
+
+- Render a **12 columns × 5 rows grid** of 60 clickable icons (square buttons, the selected one highlighted, a
+  tooltip / `aria-label` with the icon name). Clicking the selected icon again removes it; show "No icon selected"
+  or the selected name with a "Remove" link under the grid. An existing value missing from the grid is still shown
+  under it ("not in the list").
+- Store the icon framework name (with Nuxt UI: `i-lucide-<name>`), so the list page displays it as is.
+- Icon set, one Lucide icon per cell, same style for all, grouped by theme one row each. It must cover: light bulb,
+  thermometer, power outlet, wind, light, pressure (gauge), battery (voltage), measuring device, radio / Wi-Fi,
+  house, siren, alarm, beacon, water, sun, key, **watch** and **one small person** (presence / people counting).
+  Complete with icons in the same spirit (energy, climate, environment, connectivity, building, security).
+  **No sport icons, no characters or animals** (the small standing person is the only human figure).
+  Reference set (verified Lucide names):
+
+  | Row | Icons |
+  |---|---|
+  | Light & energy | `lightbulb` `lamp-ceiling` `sun` `moon` `plug` `power` `zap` `battery-medium` `battery-charging` `cable` `solar-panel` `fuel` |
+  | Climate & water | `thermometer` `thermometer-snowflake` `gauge` `wind` `fan` `air-vent` `heater` `snowflake` `flame` `cloud-sun` `droplet` `droplets` |
+  | Environment & measure | `waves` `cloud` `cloud-rain` `leaf` `sprout` `trees` `map-pin` `ruler` `scale` `activity` `timer` `clock` |
+  | Connectivity | `wifi` `radio` (beacon) `radio-tower` `antenna` `bluetooth` `nfc` `signal` `satellite-dish` `router` `cpu` `server` `smartphone` |
+  | Building & security | `house` `building-2` `factory` `door-open` `person-standing` `key` `lock` `shield-check` `siren` `bell-ring` (alarm) `cctv` `watch` |
 
 ### Card 2: classification and tags
 
 | Field | Input | Rules |
 |---|---|---|
-| Vendor | combobox: free text with suggestions from `hierarchy/vendors` | **required**, max 64 characters |
-| Types | chip input with suggestions from `hierarchy/types?vendor=` | 0 to 10 values, max 64 characters each |
-| Model | combobox with suggestions from `hierarchy/models?vendor=` | optional, max 64 characters |
-| Version | combobox with suggestions from `hierarchy/versions?vendor=&model=` | optional, max 64 characters |
-| Tags | chip input with suggestions from `tags?prefix=` | 0 to 20 tags, max 32 characters each |
+| Vendor | **free text** input with suggestions from `hierarchy/vendors` (autocomplete) | **required**, max 64 characters |
+| Types | **badge input** with suggestions from `hierarchy/types?vendor=` | 0 to 10 values, max 64 characters each |
+| Model | **free text** input with suggestions from `hierarchy/models?vendor=` (autocomplete) | optional, max 64 characters |
+| Version | **free text** input with suggestions from `hierarchy/versions?vendor=&model=` (autocomplete) | optional, max 64 characters |
+| Tags | **badge input** with suggestions from `tags?prefix=` | 0 to 20 tags, max 32 characters each |
 
 - Suggestions reuse the existing values so the catalog stays consistent (`milesight` rather than `Milesight Inc`),
-  but **any new value is accepted**.
-- Allowed characters for vendor / type / model / version / tag: letters, digits, space and `_ . + / -`, starting with
-  a letter or a digit. The backend converts them to lower case, trims them and removes duplicates; after save,
-  refresh the form with the returned values.
+  but **any new value is accepted**: the user must always be able to type a value that is not in the list.
+  - Vendor / model / version: the typed text **is** the value (with Nuxt UI: `UInputMenu mode="autocomplete"`), a
+    suggestion only fills the input. Never use a select-only combobox where an unknown value needs an extra
+    "Create …" click or is lost when the input loses focus. Normalize on blur (trim, lower case, single spaces).
+    Reload the dependent suggestions (types / models / versions / tags) debounced when the vendor or model changes.
+  - Types and tags: the values are displayed as **badges** in the input. A **comma** ends a value (pasting
+    `a, b, c` adds three values); Enter on the "Create …" item or leaving the input adds the typed text too. A value
+    **may contain spaces**. Matching existing values are suggested **while typing** (tags: `tags?prefix=` debounced
+    300 ms). Values are normalized and **never duplicated**. Explain the comma rule with a hint under the input.
+    Implement it once as a reusable component used by both inputs.
+  - **Standard sensor types**: the types input proposes, after the types returned by `hierarchy/types`, a list of
+    standard sensor types grouped by usage (one labelled group each). A standard type already returned by the
+    backend or already selected is listed only once. The type stays free text, so the **translation itself is the
+    stored value** (a French user picks `humidite`, an English one `humidity`): each translation must be a valid
+    token (lower case ASCII, no accent, no apostrophe). Keys `dev-family-type-grp-<group>` and
+    `dev-family-type-std-<type>`:
+
+    | Group | Types |
+    |---|---|
+    | `climate` | `temperature` `humidity` `pressure` `air-quality` `co2` `particulate` |
+    | `presence` | `presence` `people-counting` `door-window` `smoke` `water-leak` `panic-button` |
+    | `location` | `gps` `indoor-location` `accelerometer` |
+    | `energy` | `electricity-meter` `water-meter` `gas-meter` `current` |
+    | `environment` | `luminosity` `sound-level` `soil-moisture` `tank-level` `rain-gauge` |
+- Allowed characters for vendor / type / model / version / tag: **ASCII** letters, digits, space and `_ . + / -`,
+  starting with a letter or a digit (backend pattern `^[a-z0-9][a-z0-9 _.+/-]*$`, accents are rejected). The client
+  normalization removes the accents and turns apostrophes into spaces (`Température` → `temperature`) before
+  sending. The backend converts them to lower case, trims them and removes duplicates; after save, refresh the form
+  with the returned values.
 
 ### Card 3: visibility and sharing
 
@@ -181,7 +273,9 @@ The form is organized in cards:
 - When `shared` is selected, show the **group selector**:
   - Reuse the application's existing hierarchical group picker component, fed by `GET /users/1.0/groups` (tree of
     `{ shortId, name, children[] }`). Display it as a tree with checkboxes; multiple selection.
-  - Hide the personal virtual groups (`shortId` starting with `user_`): a family can't be shared with them.
+  - Hide the personal virtual groups (`shortId` starting with `user_`): a family can't be shared with them. A user
+    whose only group is the personal one therefore sees an empty picker: display a translated "No group
+    available" message (`common.noGroups` in this application) rather than an empty box.
   - Selecting a group shares the family with the members of this group **and of its parent groups**: there is no
     need to select the sub-groups, explain it with a hint under the picker.
   - At least one group, at most 20.
@@ -195,6 +289,12 @@ The form is organized in cards:
 
 The data model is the **ordered** list of the fields produced by the decoder. Render it as an editable table, one row
 per field, with an **Add field** button below it and an empty state when there is no field yet.
+
+Show an **explanation at the top of the card** (info alert, hidden in read-only mode):
+- create **one entry for each field (or field type) received from the device**;
+- the field **name is the technical name** found in the received structure;
+- it is recommended to also add the **calculated fields** that will be offered later, since they are structured in
+  this section as well.
 
 | Column | Input | Rules |
 |---|---|---|
@@ -227,7 +327,8 @@ At most 200 fields. Prefill a new row with type `double`, unit `none`, aggregati
   `GET /devices/1.0/family/units?category=<category>` or filter the cached catalog).
 - Store and send **`unit.value`** (e.g. `celsius`, `%RH`, `m/s²`). Values are **case-sensitive** (`mb` is
   megabit, `MB` is megabyte): never change their case.
-- The `generic` category contains `none` (no unit), `percent`, `ratio`, `count`, `state`, `index`.
+- The `generic` category contains `none` (no unit), `percent` and `count` (always rely on the catalog returned by
+  the API, not on this list).
 
 #### Aggregation selection
 
@@ -268,16 +369,18 @@ Every error body is `{ "status": "...", "message": "<slug>" }`. Always display `
 |---|---|---|
 | 400 | `dev-family-name-*`, `dev-family-desc-*`, `dev-family-icon-invalid` | under the related input of card 1 |
 | 400 | `dev-family-vendor-required`, `dev-family-hierarchy-*`, `dev-family-too-many-types`, `dev-family-tag-*`, `dev-family-too-many-tags` | under the related input of card 2 |
-| 400 | `dev-family-scope-*`, `dev-family-shared-*`, `dev-family-group-*` | in card 3 |
+| 400 / 403 | `dev-family-scope-*`, `dev-family-shared-*`, `dev-family-group-*`, `dev-family-public-*` (including the `*-forbidden` sharing rights errors) | in card 3: the user fixes the sharing without losing the other edits |
 | 400 | `dev-family-field-*`, `dev-family-too-many-fields` | in card 4 (the server does not say which row: keep the client validation precise) |
 | 400 | `dev-family-decoder-*` | in card 5 |
 | 400 | `dev-family-update-conflict` | modal: the family was modified meanwhile, offer to reload it (local changes are lost) |
 | 400 | `dev-family-in-use` | toast (delete only) |
-| 403 | `dev-family-*-forbidden`, `dev-family-user-not-found` | toast, then back to the list |
+| 403 | other `dev-family-*-forbidden`, `dev-family-user-not-found` (e.g. loading or editing a family not allowed) | toast, then back to the list |
 | 404 | `dev-family-not-found` | "not found" page with a link to the list |
 | 418 | `dev-family-suspicious-input` | toast; the input contains forbidden content (script, operators) |
 
-Any other status or a network error: generic error toast.
+Any other status or a network error: generic error toast; a timeout shows a "server does not answer" message. The
+error body does not always carry the HTTP status: keep the response status in the normalized error so the pages can
+tell 403 and 404 apart. On the list page, a search error is displayed over the table with a **Retry** button.
 
 ---
 
@@ -315,7 +418,7 @@ Authorization: Bearer {{jwt}}
   "sharedWith": ["aBcD12"],
   "name": "Milesight EM300-TH",
   "description": "Temperature and humidity sensor",
-  "icon": "thermometer",
+  "icon": "i-lucide-thermometer",
   "dataStruct": [
     { "name": "temperature", "description": "Ambient temperature", "type": "double", "isArray": false,
       "unit": "celsius", "isMandatory": true, "aggregation": "avg_min_max" },
@@ -343,7 +446,7 @@ Response `201`:
   "editable": true,
   "name": "Milesight EM300-TH",
   "description": "Temperature and humidity sensor",
-  "icon": "thermometer",
+  "icon": "i-lucide-thermometer",
   "dataStruct": [ "... as sent, with defaults applied ..." ],
   "decoder": { "type": "object" },
   "tags": ["indoor", "lorawan"],
@@ -370,7 +473,7 @@ Response `200`:
 {
   "families": [
     { "id": "665f1c2e8b3a4d0012345678", "scope": "shared", "editable": true,
-      "name": "Milesight EM300-TH", "description": "Temperature and humidity sensor", "icon": "thermometer",
+      "name": "Milesight EM300-TH", "description": "Temperature and humidity sensor", "icon": "i-lucide-thermometer",
       "tags": ["indoor", "lorawan"],
       "hierarchy": { "vendor": "milesight", "type": ["temperature", "humidity"], "model": "em300-th", "version": "v1" },
       "sharedGroups": [ { "shortId": "aBcD12", "name": "Field team North" } ],
@@ -416,8 +519,32 @@ These are the default server limits; the server stays the authority and returns 
 
 ## i18n
 
-Use a dedicated translation file for this feature (e.g. `devices-family.json`), registered in the i18n configuration
-next to the other feature files. Every key is listed in [assets/i18n.md](assets/i18n.md): the UI labels proposed for
+Use a dedicated translation file for this feature, one per locale (in this application `i18n/<locale>/devices.json`
+with the top-level key `devices`), registered in the i18n configuration next to the other feature files **after**
+the files exist (see the integration checklist). Provide **every locale** of the application: the asset gives
+English only, write the other languages yourself (about 600 keys, including the ~190 units; keep the unit symbols
+untouched, translate the labels and notes). The menu label goes in the common translation file. Every key is listed in [assets/i18n.md](assets/i18n.md): the UI labels proposed for
 these pages (`dev-family-ui-*`), the error and success slugs returned by the API (`dev-family-*`), the unit
 categories (`dev-unit-cat-*`), the units (`dev-unit-*` and `dev-unit-*-note`) and the aggregations (`dev-aggr-*`
 and `dev-aggr-*-note`).
+
+UI keys added by the implementation feedback (all listed in the asset): `dev-family-ui-icon-none`,
+`dev-family-ui-icon-clear`, `dev-family-ui-icon-custom`, `dev-family-ui-token-help` (comma rule of the badge inputs),
+`dev-family-ui-model-help` (data model explanation), the standard sensor types `dev-family-type-grp-*` /
+`dev-family-type-std-*` (values must be valid ASCII tokens in every language), plus `dev-family-ui-loading`,
+`dev-family-ui-description-list`, `dev-family-ui-backend-timeout`, `dev-family-ui-retry` and
+`dev-family-ui-field-unit-none`.
+
+## Acceptance checklist
+
+Before reporting the feature as done, check with a user having `ROLE_DEVICE_ADMIN` (fresh login):
+
+- the menu entry is visible, and hidden for a user without the role;
+- the list loads, an empty result shows the empty state with **New device family**; cascading filters, tags (AND),
+  name (debounced) and Reset work; reload and back keep the criteria;
+- creation with a **new** vendor / model / version typed by hand, types and tags entered with commas and spaces, an
+  icon picked in the grid, a standard sensor type picked in the user's language, a few data model fields;
+- after save the URL holds the id and the form shows the normalized values; edit and save again;
+- `shared` scope with a group (group admin), `public` only for a god admin;
+- a family of another user opens read-only; delete asks for a confirmation; a family in use can't be deleted;
+- the pages are fully translated in every locale (no raw key displayed, including the reused components).

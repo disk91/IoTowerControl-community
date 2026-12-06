@@ -246,7 +246,11 @@ export const deviceFamilyApi = {
         $fetch<GroupHierarchy[]>(apiBase + '/users/1.0/groups', { method: 'GET', headers: authHeaders() }),
 };
 
-/** Extract the i18n slug of an API error, 'dev-family-ui-error-generic' when there is none */
+/**
+ * Extract the i18n slug of an API error, 'dev-family-ui-error-generic' when there is none.
+ * Keep the HTTP status too (e.response.status): the error body does not always carry it and the pages need it
+ * (403 → back to the list, 404 → "not found" view). A timeout (AbortController) maps to a "backend timeout" message.
+ */
 export function apiErrorSlug(e: any): string {
     return e?.data?.message ?? 'dev-family-ui-error-generic';
 }
@@ -322,7 +326,8 @@ export function groupName(shortId: string, tree: GroupHierarchy[], sharedGroups:
 export function errorCard(slug: string): 'general' | 'classification' | 'sharing' | 'model' | 'decoder' | 'toast' {
     if (/^dev-family-(name|desc|icon)-/.test(slug)) return 'general';
     if (/^dev-family-(vendor|hierarchy|tag)-|^dev-family-too-many-(types|tags)$/.test(slug)) return 'classification';
-    if (/^dev-family-(scope|shared|group)-/.test(slug)) return 'sharing';
+    // Sharing rights errors (group / shared / public forbidden) stay in the card: leaving the page would lose the edits
+    if (/^dev-family-(scope|shared|group|public)-/.test(slug)) return 'sharing';
     if (/^dev-family-field-|^dev-family-too-many-fields$/.test(slug)) return 'model';
     if (/^dev-family-decoder-/.test(slug)) return 'decoder';
     return 'toast';
@@ -336,8 +341,18 @@ const TOKEN = /^[a-z0-9][a-z0-9 _.+\/-]*$/;
 const FIELD_NAME = /^[A-Za-z0-9_-]+$/;
 const ICON = /^[A-Za-z0-9_:.\/-]*$/;
 
-/** Normalize like the backend does for vendor / type / model / version / tag */
-export const normalizeToken = (s: string) => (s ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+/**
+ * Normalize like the backend does for vendor / type / model / version / tag. The backend only accepts ASCII:
+ * accents are removed and apostrophes become spaces so 'Température' or "qualité de l'air" are accepted.
+ */
+export const normalizeToken = (s: string | null | undefined) => (s ?? '')
+    .normalize('NFD').replace(/[̀-ͯ]/g, '')
+    .replace(/['’]/g, ' ')
+    .trim().toLowerCase().replace(/\s+/g, ' ');
+
+/** Normalized list, without empty values nor duplicates (types, tags) */
+export const normalizeTokens = (list: (string | null | undefined)[] | null | undefined) =>
+    [...new Set((list ?? []).map(normalizeToken).filter(x => x))];
 
 /** Returns a map input-key → i18n slug, empty when the form is valid */
 export function validateFamily(f: DeviceFamilyCreateBody): Record<string, string> {
@@ -418,9 +433,24 @@ export function formFromFamily(f: DeviceFamily): DeviceFamilyCreateBody {
     };
 }
 
-/** The update sends every field: the server checks the rights again only for what changed */
-export function updateBodyFromForm(f: DeviceFamilyCreateBody): DeviceFamilyUpdateBody {
-    return { ...f, sharedWith: f.scope === 'shared' ? f.sharedWith : [] };
+/**
+ * Body of the create and update calls: every field is sent (the server checks the rights again only for what
+ * changed), groups only for a shared family, trimmed field names, normalized classification.
+ */
+export function bodyFromForm(f: DeviceFamilyCreateBody): DeviceFamilyCreateBody & DeviceFamilyUpdateBody {
+    return {
+        ...f,
+        name: f.name.trim(),
+        hierarchy: {
+            vendor: normalizeToken(f.hierarchy.vendor),
+            type: normalizeTokens(f.hierarchy.type),
+            model: normalizeToken(f.hierarchy.model),
+            version: normalizeToken(f.hierarchy.version),
+        },
+        tags: normalizeTokens(f.tags),
+        sharedWith: f.scope === 'shared' ? [...f.sharedWith] : [],
+        dataStruct: f.dataStruct.map(d => ({ ...d, name: d.name.trim() })),
+    };
 }
 ```
 
@@ -433,24 +463,25 @@ async function save() {
     saving.value = true;
     try {
         if (isCreation.value) {
-            const created = await deviceFamilyApi.create({
-                ...form.value, sharedWith: form.value.scope === 'shared' ? form.value.sharedWith : [],
-            });
+            const created = await deviceFamilyApi.create(bodyFromForm(form.value));
             toast.add({ title: t('dev-family-ui-created') });
-            await navigateTo('/devices/families/' + created.id);
+            // Same page component for /new and /{id}: the route param changes but the component is reused,
+            // so the page must watch the id and reload the family (watch(familyId, loadFamily))
+            await navigateTo('/devices/families/' + created.id, { replace: true });
         } else {
-            const updated = await deviceFamilyApi.update(familyId.value, updateBodyFromForm(form.value));
+            const updated = await deviceFamilyApi.update(familyId.value, bodyFromForm(form.value));
             form.value = formFromFamily(updated);
             toast.add({ title: t('dev-family-ui-saved') });
         }
     } catch (e: any) {
         const slug = apiErrorSlug(e);
         if (slug === 'dev-family-update-conflict') conflictModal.value = true;            // offer to reload
-        else if (e?.response?.status === 404) await navigateTo('/devices/families');
+        else if (e?.response?.status === 404) notFound.value = true;                     // "not found" view
         else {
             const card = errorCard(slug);
-            if (card === 'toast') toast.add({ title: t(slug), color: 'error' });
-            else cardErrors.value[card] = slug;                                              // displayed in the card
+            if (card !== 'toast') cardErrors.value[card] = slug;                             // displayed in the card
+            else if (e?.response?.status === 403) { toast.add({ title: t(slug), color: 'error' }); await navigateTo('/devices/families'); }
+            else toast.add({ title: t(slug), color: 'error' });
         }
     } finally {
         saving.value = false;
