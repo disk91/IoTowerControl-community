@@ -744,8 +744,15 @@ public class UserProfileService {
 
     /**
      * Change user password, as an admin or for yourself
-     * @param requestor
-     * @return
+     * When an admin changes the password of another user, the operation is refused when it would reset the user
+     * profile: the personal data must be accessible (user secret set, not in purgatory) and the user must have a
+     * password. All the encrypted data are rekeyed with the new password by User.changePassword and the existing
+     * sessions of the user are closed.
+     * @param requestor - user requesting the change
+     * @param user - user having its password changed, same as requestor for a self change
+     * @param password - new clear text password
+     * @throws ITRightException - requestor does not have the write access on the user, or user not found
+     * @throws ITParseException - password format invalid, user state not compatible or change failed
      */
     public void userPasswordChange(String requestor, String user, String password)
     throws ITRightException, ITParseException {
@@ -758,20 +765,11 @@ public class UserProfileService {
                 throw new ITRightException("user-profile-no-access");
             }
 
+            boolean adminChange = requestor.compareTo(user) != 0;
             User _user = _requestor;
-            if ( requestor.compareTo(user) != 0 ) {
+            if ( adminChange ) {
                 try {
                     _user = userCache.getUser(user);
-                    auditIntegration.auditLog(
-                            ModuleCatalog.Modules.USERS,
-                            ActionCatalog.getActionName(ActionCatalog.Actions.PASSWORD_CHANGE),
-                            _user.getLogin(),
-                            "User {0} made a password change",
-                            new String[]{
-                                    _requestor.getLogin()
-                            }
-                    );
-
                 } catch (ITNotFoundException x){
                     log.warn("[users] Searched user does not exists", x);
                     throw new ITRightException("user-profile-user-not-found");
@@ -780,6 +778,18 @@ public class UserProfileService {
 
             if ( !userCreationService.verifyPassword(password) ) {
                 throw new ITParseException("user-profile-password-not-valid");
+            }
+
+            if ( adminChange ) {
+                // Without accessible personal data, changePassword resets the whole profile: never do it for someone else
+                if ( _user.getDeletionDate() > 0 ) {
+                    log.warn("[users] Requestor {} attempted to change the password of user {} in purgatory", requestor, user);
+                    throw new ITParseException("user-profile-pwd-user-deleted");
+                }
+                if ( _user.getPassword() == null || _user.getPassword().isEmpty() || !_user.isPersonalDataAccessible() ) {
+                    log.warn("[users] Requestor {} attempted to change the password of user {} without accessible personal data", requestor, user);
+                    throw new ITParseException("user-profile-pwd-no-secret");
+                }
             }
 
             _user.setKeys(commonConfig.getEncryptionKey(), commonConfig.getApplicationKey());
@@ -791,17 +801,61 @@ public class UserProfileService {
                 } else {
                     _user.setExpiredPassword(0);
                 }
-                userCache.saveUser(_user);
+                if ( adminChange ) {
+                    // The user must sign in again with the new password
+                    _user.renewSessionSecret();
+                    _user.setModificationDate(Now.NowUtcMs());
+                }
+                _user.cleanKeys();
+                userCache.saveUser(_user);                      // save & flush caches on all the instances
             } catch (ITParseException x) {
+                log.error("[users] Password change failed for user {} : {}", _user.getLogin(), x.getMessage());
                 throw new ITParseException("user-profile-change-failed");
+            } finally {
+                _user.cleanKeys();
             }
-            _user.cleanKeys();
+
+            if ( adminChange ) {
+                auditIntegration.auditLog(
+                        ModuleCatalog.Modules.USERS,
+                        ActionCatalog.getActionName(ActionCatalog.Actions.PASSWORD_CHANGE),
+                        _user.getLogin(),
+                        "User {0} made a password change",
+                        new String[]{
+                                _requestor.getLogin()
+                        }
+                );
+            }
 
         } catch (ITNotFoundException x) {
             log.error("[users] Requestor does not exists", x);
             throw new ITRightException("user-profile-user-not-found");
         }
 
+    }
+
+    /**
+     * Change the password of a user as an admin (god admin, all user admin, or user admin sharing a group with the
+     * user). A self change must use the self password change endpoint. The user state verification, the rekeying
+     * and the session closing are done by userPasswordChange.
+     * @param requestor - admin requesting the change
+     * @param body - user login and new password
+     * @throws ITRightException - requestor does not have the write access on the user, or user not found
+     * @throws ITParseException - invalid body, self change, password format invalid or user state not compatible
+     */
+    public void adminUserPasswordChange(String requestor, UserAdminPasswordChangeBody body)
+    throws ITRightException, ITParseException {
+
+        if ( body == null || body.getLogin() == null || body.getLogin().isEmpty() ) {
+            throw new ITParseException("user-profile-login-invalid");
+        }
+        if ( body.getPassword() == null || body.getPassword().isEmpty() ) {
+            throw new ITParseException("user-profile-password-not-valid");
+        }
+        if ( requestor.compareTo(body.getLogin()) == 0 ) {
+            throw new ITParseException("user-profile-pwd-self-change");
+        }
+        userPasswordChange(requestor, body.getLogin(), body.getPassword());
     }
 
     /**

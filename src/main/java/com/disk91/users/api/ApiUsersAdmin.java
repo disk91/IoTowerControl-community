@@ -497,4 +497,50 @@ public class ApiUsersAdmin {
         }
     }
 
+
+    /**
+     * Change a user password as an admin
+     *
+     * This endpoint allows an admin to set a new password for a user. The requester must be god admin, all user admin
+     * or user admin sharing a group with the user. The change is refused when the user personal data are not
+     * accessible anymore (user in purgatory or expired) as it would reset the user profile. The user sessions are
+     * closed, the user must sign in again with the new password. A self change must use the profile endpoint.
+     *
+     * This endpoint is private
+     */
+    @Operation(
+            summary = "Change a user password as an admin",
+            description = "This endpoint allows an admin to set a new password for a user. The requester must be god admin, " +
+                    "all user admin or user admin sharing a group with the user. The change is refused when the user personal " +
+                    "data are not accessible anymore (user in purgatory or expired) as it would reset the user profile. " +
+                    "The user sessions are closed, the user must sign in again with the new password. " +
+                    "A self change must use the profile endpoint. API sessions not allowed.",
+            responses = {
+                    @ApiResponse(responseCode = "200", description = "User password changed", content = @Content(schema = @Schema(implementation = ActionResult.class))),
+                    @ApiResponse(responseCode = "400", description = "Invalid request, password rules or user state", content = @Content(schema = @Schema(implementation = ActionResult.class))),
+                    @ApiResponse(responseCode = "403", description = "Forbidden", content = @Content(schema = @Schema(implementation = ActionResult.class)))
+            }
+    )
+    @RequestMapping(
+            value = "/password",
+            produces = "application/json",
+            consumes = "application/json",
+            method = RequestMethod.PUT
+    )
+    @PreAuthorize("hasRole('ROLE_LOGIN_COMPLETE') and hasAnyRole('ROLE_GOD_ADMIN','ROLE_ALL_USER_ADMIN') and !hasRole('ROLE_LOGIN_API')")
+    // ----------------------------------------------------------------------
+    public ResponseEntity<?> changeUserPasswordByAdmin(
+            HttpServletRequest request,
+            @RequestBody(required = true) UserAdminPasswordChangeBody body
+    ) {
+        try {
+            userProfileService.adminUserPasswordChange(request.getUserPrincipal().getName(), body);
+            return new ResponseEntity<>(ActionResult.OK("user-profile-password-changed"), HttpStatus.OK);
+        } catch (ITParseException e ) {
+            return new ResponseEntity<>(ActionResult.BADREQUEST(e.getMessage()), HttpStatus.BAD_REQUEST);
+        } catch (ITRightException e ) {
+            return new ResponseEntity<>(ActionResult.FORBIDDEN(e.getMessage()), HttpStatus.FORBIDDEN);
+        }
+    }
+
 }
