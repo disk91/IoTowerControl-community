@@ -25,4 +25,8 @@ public enum BillingActions {
                                 // - "duplicates" the number of duplicates
                                 // - "protocol" the protocol used
                                 // - "dateMs" the reception date in ms
+    BILLING_DEVICE_CREATION,    // Device creation, as param we need
+                                // - "protocol" the protocol used
+                                // - "group" the group of the device
+                                // - "dateMs" the creation date in ms
 }

@@ -19,8 +19,11 @@
  */
 package com.disk91.capture.drivers.standard;
 
+import com.disk91.billing.integration.BillingActions;
+import com.disk91.billing.integration.BillingIntegration;
 import com.disk91.capture.api.interfaces.CaptureResponseItf;
 import com.disk91.capture.interfaces.AbstractProcessor;
+import com.disk91.common.config.ModuleCatalog;
 import com.disk91.common.interfaces.sigfox.SigfoxCommonMessage;
 import com.disk91.common.interfaces.sigfox.apiv2.models.SigfoxApiv2Device;
 import com.disk91.common.interfaces.sigfox.apiv2.services.ITSigfoxConnectionException;
@@ -105,6 +108,9 @@ public class SigfoxV2Driver extends AbstractProtocol {
 
     @Autowired
     protected CaptureEndpointCache captureEndpointCache;
+
+    @Autowired
+    private BillingIntegration billingIntegration;
 
     @PostConstruct
     private void initSigfoxV2Driver() {
@@ -193,7 +199,19 @@ public class SigfoxV2Driver extends AbstractProtocol {
                         // @TODO - We will need to add the information herited from the devce type profile
                         dev.getAssociatedGroups().add(DevGroupAssociated.newGroupAssociated(group));
                         d = devicesNwkCache.createDevice(dev,"sigfox", "deveui", nwkName);
-                        if ( d != null  ) deviceOk = true;
+                        if ( d != null  ) {
+                            // record for billing
+                            ArrayList<CustomField> params = new ArrayList<>();
+                            params.add(new CustomField("protocol", protocol.getId()));
+                            params.add(new CustomField("dateMs", "" + Now.NowUtcMs()));
+                            params.add(new CustomField("group", group));
+                            billingIntegration.billingLog(
+                                    ModuleCatalog.Modules.CAPTURE,
+                                    BillingActions.BILLING_DEVICE_CREATION,
+                                    params
+                            );
+                            deviceOk = true;
+                        }
                     }
                 }
             } catch (ITNotFoundException | ITRightException ignore) {} // auto-creat => false or no group defined

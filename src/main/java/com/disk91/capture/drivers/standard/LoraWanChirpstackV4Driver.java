@@ -19,6 +19,8 @@
  */
 package com.disk91.capture.drivers.standard;
 
+import com.disk91.billing.integration.BillingActions;
+import com.disk91.billing.integration.BillingIntegration;
 import com.disk91.capture.api.interfaces.CaptureResponseItf;
 import com.disk91.capture.config.CaptureConfig;
 import com.disk91.capture.interfaces.AbstractProtocol;
@@ -29,6 +31,7 @@ import com.disk91.capture.mdb.entities.CaptureEndpoint;
 import com.disk91.capture.mdb.entities.ProtocolIds;
 import com.disk91.capture.mdb.entities.Protocols;
 import com.disk91.common.config.CommonConfig;
+import com.disk91.common.config.ModuleCatalog;
 import com.disk91.common.interfaces.chirpstack.ChirpstackV4Payload;
 import com.disk91.common.tools.*;
 import com.disk91.common.tools.computeLocation.ComputeLocation;
@@ -90,6 +93,9 @@ public class LoraWanChirpstackV4Driver extends AbstractProtocol {
 
     @Autowired
     protected GroupsServices groupsServices;
+
+    @Autowired
+    private BillingIntegration billingIntegration;
 
     @PostConstruct
     private void initLoraWanChirpstackV4Driver() {
@@ -185,7 +191,19 @@ public class LoraWanChirpstackV4Driver extends AbstractProtocol {
                         // @TODO - We will need to add the information herited from the device type profile
                         dev.getAssociatedGroups().add(DevGroupAssociated.newGroupAssociated(group));
                         d = devicesNwkCache.createDevice(dev,"LoRa", "deveui", devEui);
-                        if ( d != null  ) deviceOk = true;
+                        if ( d != null  ) {
+                            // record for billing
+                            ArrayList<CustomField> params = new ArrayList<>();
+                            params.add(new CustomField("protocol", protocol.getId()));
+                            params.add(new CustomField("dateMs", "" + Now.NowUtcMs()));
+                            params.add(new CustomField("group", group));
+                            billingIntegration.billingLog(
+                                    ModuleCatalog.Modules.CAPTURE,
+                                    BillingActions.BILLING_DEVICE_CREATION,
+                                    params
+                            );
+                            deviceOk = true;
+                        }
                     }
                 }
             } catch (ITNotFoundException | ITRightException ignore) {} // auto-creat => false or no group defined
