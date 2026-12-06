@@ -22,6 +22,7 @@ package com.disk91.groups.config;
 public class ActionCatalog {
     public enum Actions {
         CREATION,
+        UPDATE,
         DELETION,
 
         UNKNOWN
@@ -31,6 +32,8 @@ public class ActionCatalog {
         switch (action) {
             case CREATION:
                 return "creation";
+            case UPDATE:
+                return "update";
             case DELETION:
                 return "deletion";
             case UNKNOWN:

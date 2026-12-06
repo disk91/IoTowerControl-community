@@ -43,6 +43,15 @@ Groups are not deleted; they can be referenced in many places, and their deletio
 be deactivated in this way, the rights associated with the groups are removed, but the references are retained. The 
 simplest way to make a group "disappear" is to remove its references in the user profiles that you control, if applicable.
 
+### Available Skills for Front-end Integration
+
+These skills contain the implementation guidelines, API documentation and code examples (TypeScript / Nuxt 4)
+needed to build the front-end pages:
+
+#### [skill_group_management](skills/skill_group_management/SKILL.md)
+Group management page: tree of the accessible groups (personal, owned, ACL), rights computation, root group and
+sub-group creation, group modification including the default device family. Group deletion has no API yet.
+
 ### Virtual owner's group
 
 In many applications, it is not necessary to use a group entity because objects belong only to a user and are not shared. 

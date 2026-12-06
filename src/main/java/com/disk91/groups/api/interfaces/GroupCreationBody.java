@@ -56,6 +56,15 @@ public class GroupCreationBody {
     )
     protected boolean alertGroup;
 
+    @Schema(
+            description = "Default device family id for the devices created in this group, empty or null when not set. " +
+                    "The requester must be able to use it: public family, shared family visible to the requester " +
+                    "or personal family owned by the requester",
+            example = "665f1c2e8a4b2a6d3c9e0f12",
+            requiredMode = Schema.RequiredMode.NOT_REQUIRED
+    )
+    protected String defaultFamily;
+
     // ==========================
     // Getters & Setters
 
@@ -90,5 +99,13 @@ public class GroupCreationBody {
 
     public void setAlertGroup(boolean alertGroup) {
         this.alertGroup = alertGroup;
+    }
+
+    public String getDefaultFamily() {
+        return defaultFamily;
+    }
+
+    public void setDefaultFamily(String defaultFamily) {
+        this.defaultFamily = defaultFamily;
     }
 }

@@ -75,6 +75,13 @@ public class GroupsHierarchySimplified {
     )
     protected boolean alertGroup;
 
+    @Schema(
+            description = "Default device family id used for the devices created in this group, empty when not set",
+            example = "665f1c2e8a4b2a6d3c9e0f12",
+            requiredMode = Schema.RequiredMode.NOT_REQUIRED
+    )
+    protected String defaultFamily;
+
     // ============================================================================
     // Builder
     // ============================================================================
@@ -94,6 +101,7 @@ public class GroupsHierarchySimplified {
         resp.name = g.getName();
         resp.description = g.getDescription();
         resp.alertGroup = g.isAlertGroup();
+        resp.defaultFamily = g.getDefaultFamily();
         resp.children = new ArrayList<>();
         resp.roles = new ArrayList<>();
         if (!ghn.getChildren().isEmpty()) {
@@ -174,5 +182,13 @@ public class GroupsHierarchySimplified {
 
     public void setAlertGroup(boolean alertGroup) {
         this.alertGroup = alertGroup;
+    }
+
+    public String getDefaultFamily() {
+        return defaultFamily;
+    }
+
+    public void setDefaultFamily(String defaultFamily) {
+        this.defaultFamily = defaultFamily;
     }
 }

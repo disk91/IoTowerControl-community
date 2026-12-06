@@ -31,8 +31,11 @@ import com.disk91.devices.mdb.entities.sub.DevFamilyHierarchy;
 import com.disk91.devices.mdb.repositories.DeviceFamilyRepository;
 import com.disk91.devices.services.DeviceFamilyCache;
 import com.disk91.devices.services.DeviceFamilyService;
+import com.disk91.groups.api.interfaces.GroupCreationBody;
+import com.disk91.groups.api.interfaces.GroupUpdateBody;
 import com.disk91.groups.mdb.entities.Group;
 import com.disk91.groups.mdb.repositories.GroupRepository;
+import com.disk91.groups.services.GroupsChangeServices;
 import com.disk91.groups.services.GroupsServices;
 import com.disk91.users.mdb.entities.User;
 import com.disk91.users.services.UserCache;
@@ -60,6 +63,8 @@ import java.util.List;
  *  5. Sharing rights: owned group accepted, foreign group and virtual group rejected
  *  6. Visibility: foreign personal / foreign shared hidden, public visible, family shared with a sub-group of a
  *     user group visible (group hierarchy), god admin sees all
+ *  6b. Group default family: public, owned personal and visible shared families accepted, foreign personal,
+ *     not visible shared, invalid or unknown ids rejected, on group update and creation
  *  7. Update: owner update, version kept, foreign update refused, god admin update allowed
  *  8. Search and hierarchy navigation: vendor / type / model / version, tags, name, accessible tag list
  *  9. Deletion: foreign refused, owner accepted, not found afterward
@@ -95,6 +100,9 @@ public class DevicesTestsService {
 
     @Autowired
     protected GroupRepository groupRepository;
+
+    @Autowired
+    protected GroupsChangeServices groupsChangeServices;
 
     // User state to be restored at the end of the tests
     private ArrayList<String> savedRoles = null;
@@ -261,6 +269,8 @@ public class DevicesTestsService {
             savedRoles = new ArrayList<>(u.getRoles());
             savedGroups = ( u.getGroups() != null ) ? new ArrayList<>(u.getGroups()) : new ArrayList<>();
             u.addRole(UsersRolesCache.StandardRoles.ROLE_DEVICE_ADMIN);
+            // Local group admin is needed to update the test groups (default family)
+            u.addRole(UsersRolesCache.StandardRoles.ROLE_GROUP_LADMIN);
             if ( u.getGroups() == null ) u.setGroups(new ArrayList<>());
             if ( !u.getGroups().contains(ownedGroup.getShortId()) ) u.getGroups().add(ownedGroup.getShortId());
             userCache.saveUser(u);
@@ -500,6 +510,105 @@ public class DevicesTestsService {
             throw x;
         } catch (Exception x) {
             throw new ITParseException("[devices] visibility tests failed " + x.getMessage());
+        }
+
+        // ------------------------------------------------------------------
+        // 6b. Group default family, the requester must be able to use the family
+        commonTestsService.info("[devices] 6b. Group default family");
+        final String unknownFamilyId = "0123456789abcdef01234567";
+        final String subGroupId = subGroup.getShortId();
+        try {
+            deviceFamilyService.checkFamilyAssignable(login, publicId);
+            deviceFamilyService.checkFamilyAssignable(login, personalId);
+            deviceFamilyService.checkFamilyAssignable(login, subSharedId);
+            commonTestsService.success("[devices] Public, owned personal and visible shared families assignable");
+        } catch (Exception x) {
+            throw new ITParseException("[devices] family assignment check failed " + x.getMessage());
+        }
+        expectFailure("Assign foreign personal family", ITRightException.class, "dev-family-assign-forbidden", () ->
+            deviceFamilyService.checkFamilyAssignable(login, foreignPersonalId)
+        );
+        expectFailure("Assign not visible shared family", ITRightException.class, "dev-family-assign-forbidden", () ->
+            deviceFamilyService.checkFamilyAssignable(login, foreignSharedId)
+        );
+
+        try {
+            // Start from a clean state, a previous run may have left a value
+            GroupUpdateBody gu = new GroupUpdateBody();
+            gu.setDefaultFamily("");
+            groupsChangeServices.updateGroup(login, subGroupId, gu);
+            check(groupsServices.getGroupByShortId(subGroupId).getDefaultFamily().isEmpty(), "Default family removed");
+
+            gu.setDefaultFamily(publicId);
+            groupsChangeServices.updateGroup(login, subGroupId, gu);
+            check(publicId.equals(groupsServices.getGroupByShortId(subGroupId).getDefaultFamily()), "Public default family stored");
+
+            gu.setDefaultFamily(subSharedId);
+            groupsChangeServices.updateGroup(login, subGroupId, gu);
+            check(subSharedId.equals(groupsServices.getGroupByShortId(subGroupId).getDefaultFamily()), "Shared default family stored");
+
+            // Other fields untouched keep the default family
+            GroupUpdateBody gn = new GroupUpdateBody();
+            gn.setDescription("Sub-group created by device family tests");
+            groupsChangeServices.updateGroup(login, subGroupId, gn);
+            check(subSharedId.equals(groupsServices.getGroupByShortId(subGroupId).getDefaultFamily()), "Default family kept on partial update");
+
+            gu.setDefaultFamily(personalId);
+            groupsChangeServices.updateGroup(login, subGroupId, gu);
+            check(personalId.equals(groupsServices.getGroupByShortId(subGroupId).getDefaultFamily()), "Owned personal default family stored");
+        } catch (ITParseException x) {
+            throw x;
+        } catch (Exception x) {
+            throw new ITParseException("[devices] group default family update failed " + x.getMessage());
+        }
+
+        expectFailure("Group default family foreign personal", ITRightException.class, "groups-default-family-refused", () -> {
+            GroupUpdateBody gu = new GroupUpdateBody();
+            gu.setDefaultFamily(foreignPersonalId);
+            groupsChangeServices.updateGroup(login, subGroupId, gu);
+        });
+        expectFailure("Group default family not visible shared", ITRightException.class, "groups-default-family-refused", () -> {
+            GroupUpdateBody gu = new GroupUpdateBody();
+            gu.setDefaultFamily(foreignSharedId);
+            groupsChangeServices.updateGroup(login, subGroupId, gu);
+        });
+        expectFailure("Group default family invalid id", ITParseException.class, "groups-default-family-invalid", () -> {
+            GroupUpdateBody gu = new GroupUpdateBody();
+            gu.setDefaultFamily("{\"$ne\": null}");
+            groupsChangeServices.updateGroup(login, subGroupId, gu);
+        });
+        expectFailure("Group default family unknown", ITNotFoundException.class, "groups-default-family-unknown", () -> {
+            GroupUpdateBody gu = new GroupUpdateBody();
+            gu.setDefaultFamily(unknownFamilyId);
+            groupsChangeServices.updateGroup(login, subGroupId, gu);
+        });
+        expectFailure("Foreign group update", ITRightException.class, "groups-group-update-refused", () -> {
+            GroupUpdateBody gu = new GroupUpdateBody();
+            gu.setDefaultFamily(publicId);
+            groupsChangeServices.updateGroup(login, foreignGroup.getShortId(), gu);
+        });
+        expectFailure("Virtual group update", ITParseException.class, "groups-update-virtual-group", () -> {
+            GroupUpdateBody gu = new GroupUpdateBody();
+            gu.setDefaultFamily(publicId);
+            groupsChangeServices.updateGroup(login, Group.getVirutalGroup(login), gu);
+        });
+        expectFailure("Group creation with foreign personal default family", ITRightException.class, "groups-default-family-refused", () -> {
+            GroupCreationBody gc = new GroupCreationBody();
+            gc.setName("itc-test-devices-family-refused-group");
+            gc.setDescription("Must not be created");
+            gc.setParentId(ownedGroup.getShortId());
+            gc.setDefaultFamily(foreignPersonalId);
+            groupsChangeServices.createSubGroup(login, gc);
+        });
+        try {
+            GroupUpdateBody gu = new GroupUpdateBody();
+            gu.setDefaultFamily("");
+            groupsChangeServices.updateGroup(login, subGroupId, gu);
+            check(groupsServices.getGroupByShortId(subGroupId).getDefaultFamily().isEmpty(), "Default family removed at the end");
+        } catch (ITParseException x) {
+            throw x;
+        } catch (Exception x) {
+            throw new ITParseException("[devices] group default family reset failed " + x.getMessage());
         }
 
         // ------------------------------------------------------------------

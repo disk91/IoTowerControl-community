@@ -778,6 +778,40 @@ public class DeviceFamilyService {
     }
 
     /**
+     * Verify the requester can assign a device family as a reference (like a group default family).
+     * The rule does not depend on the god admin role, the requester must personally be able to use the family:
+     * - public family: always accepted
+     * - shared family: accepted when shared with one of the groups accessible to the requester (sub-groups included)
+     * - personal family: accepted only when owned by the requester
+     * @param requester - login or apikey of the requester
+     * @param familyId - device family id
+     * @throws ITParseException - when the id format is invalid
+     * @throws ITRightException - when the requester is unknown or can't use the family
+     * @throws ITNotFoundException - when the family does not exist
+     */
+    public void checkFamilyAssignable(
+            String requester,
+            String familyId
+    ) throws ITParseException, ITRightException, ITNotFoundException {
+
+        checkId(familyId);
+        User user = getRequester(requester);
+        DeviceFamily f = deviceFamilyCache.getFamily(familyId);
+
+        boolean allowed = switch ( f.getScope() ) {
+            case PUBLIC -> true;
+            case PERSONAL -> f.isOwner(user.getLogin());
+            // Visibility relies on the groups accessible to the requester, as computed by the users module
+            case SHARED -> f.isSharedWithOneOf(getAccessGroups(requester, false));
+            case null, default -> false;
+        };
+        if ( !allowed ) {
+            log.warn("[devices] User {} attempted to assign device family {} without access", user.getLogin(), familyId);
+            throw new ITRightException("dev-family-assign-forbidden");
+        }
+    }
+
+    /**
      * Search the device families accessible to the requester, matching the criteria (hierarchy, tags, name, scope).
      * @param requester - login or apikey of the requester
      * @param isGodAdmin - requester has ROLE_GOD_ADMIN (no visibility restriction)

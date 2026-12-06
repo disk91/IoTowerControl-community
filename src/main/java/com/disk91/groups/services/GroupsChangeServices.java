@@ -22,11 +22,14 @@ package com.disk91.groups.services;
 import com.disk91.audit.integration.AuditIntegration;
 import com.disk91.billing.services.CrossBillingWrapperService;
 import com.disk91.common.config.ModuleCatalog;
+import com.disk91.common.tools.Now;
 import com.disk91.common.tools.exceptions.ITNotFoundException;
 import com.disk91.common.tools.exceptions.ITParseException;
 import com.disk91.common.tools.exceptions.ITRightException;
 import com.disk91.common.tools.exceptions.ITTooManyException;
+import com.disk91.devices.services.DeviceFamilyService;
 import com.disk91.groups.api.interfaces.GroupCreationBody;
+import com.disk91.groups.api.interfaces.GroupUpdateBody;
 import com.disk91.groups.config.ActionCatalog;
 import com.disk91.groups.config.GroupsConfig;
 import com.disk91.groups.mdb.entities.Group;
@@ -70,6 +73,44 @@ public class GroupsChangeServices {
 
     @Autowired
     protected CrossBillingWrapperService crossBillingWrapperService;
+
+    @Autowired
+    protected DeviceFamilyService deviceFamilyService;
+
+    // =====================================================================================================
+    // COMMON VERIFICATIONS
+    // =====================================================================================================
+
+    /**
+     * Verify the default device family requested for a group. An empty value means no default family.
+     * When set, the requester must be able to use the family: public, shared with a group visible to the
+     * requester or personal and owned by the requester.
+     * @param userId - who request the change (login or apikey)
+     * @param familyId - requested default family id, null or blank for none
+     * @return the family id to store, empty string when none
+     * @throws ITParseException - when the family id format is invalid
+     * @throws ITNotFoundException - when the family does not exist
+     * @throws ITRightException - when the requester can't use the family
+     */
+    protected String verifyDefaultFamily(
+            String userId,
+            String familyId
+    ) throws ITParseException, ITNotFoundException, ITRightException {
+        if ( familyId == null || familyId.isBlank() ) return "";
+        String id = familyId.trim();
+        try {
+            deviceFamilyService.checkFamilyAssignable(userId, id);
+        } catch (ITParseException x) {
+            log.warn("[groups] Invalid default family id requested by {}", userId);
+            throw new ITParseException("groups-default-family-invalid");
+        } catch (ITNotFoundException x) {
+            throw new ITNotFoundException("groups-default-family-unknown");
+        } catch (ITRightException x) {
+            log.warn("[groups] User {} requested default family {} without access", userId, id);
+            throw new ITRightException("groups-default-family-refused");
+        }
+        return id;
+    }
 
     // =====================================================================================================
     // CREATE GROUPS
@@ -122,11 +163,15 @@ public class GroupsChangeServices {
             throw new ITRightException("groups-group-creation-refused-billing");
         }
 
+        // The default family, when set, must be usable by the requester
+        String defaultFamily = verifyDefaultFamily(userId, body.getDefaultFamily());
+
         // Here the user and the group rights are ok to proceed.
         Group newGroup = new Group();
         try {
             String shortId = groupsServices.getNewShortId();
             newGroup.init(body.getName(), body.getDescription(), shortId, user.getLanguage(),body.isAlertGroup());
+            newGroup.setDefaultFamily(defaultFamily);
             newGroup.addUnderGroup(group, groupsConfig.getGroupsMaxDepth());
             newGroup.setCreationBy(user.getLogin());
             groupsServices.flushGroup(group.getShortId());
@@ -193,11 +238,15 @@ public class GroupsChangeServices {
             throw new ITRightException("groups-group-creation-refused-billing");
         }
 
+        // The default family, when set, must be usable by the requester
+        String defaultFamily = verifyDefaultFamily(userId, body.getDefaultFamily());
+
         // Here the user and the group rights are ok to proceed.
         Group newGroup = new Group();
         try {
             String shortId = groupsServices.getNewShortId();
             newGroup.init(body.getName(), body.getDescription(), shortId, user.getLanguage(), body.isAlertGroup());
+            newGroup.setDefaultFamily(defaultFamily);
             newGroup.setCreationBy(user.getLogin());
             groupsServices.saveGroup(newGroup);
             auditIntegration.auditLog(
@@ -217,8 +266,83 @@ public class GroupsChangeServices {
 
 
     // =====================================================================================================
-    //
+    // UPDATE GROUPS
     // =====================================================================================================
+
+    /**
+     * Update a group: name, description, alert flag and default device family. Fields left null are not changed.
+     * The requester must be GROUP_ADMIN or have GROUP_LADMIN on the group (or one of its parents).
+     * The default device family is verified only when it changes, so a group keeping a family the requester
+     * can't see anymore can still be updated; an empty value removes the default family.
+     *
+     * Group update is creating audit log
+     *
+     * @param userId - who request the update
+     * @param shortId - group to update
+     * @param body - fields to update
+     * @throws ITNotFoundException - group or default family does not exist
+     * @throws ITRightException - requester does not have the rights on the group or on the default family
+     * @throws ITParseException - invalid body, virtual group or unknown user
+     */
+    public void updateGroup(
+            String userId,
+            String shortId,
+            GroupUpdateBody body
+    ) throws ITNotFoundException, ITRightException, ITParseException {
+
+        if ( body == null || shortId == null || shortId.isBlank() ) throw new ITParseException("groups-update-invalid-request");
+        // Virtual groups are built from the user profile, they can't be stored
+        if ( Group.isVirtualGroup(shortId) ) throw new ITParseException("groups-update-virtual-group");
+
+        Group group;
+        try {
+            group = groupsServices.getGroupByShortId(shortId);
+        } catch (ITNotFoundException x) {
+            throw new ITNotFoundException("groups-get-not-found");
+        }
+        if ( !group.isActive() ) throw new ITNotFoundException("groups-get-not-found");
+
+        User user;
+        try {
+            user = userCommon.getUserWithRolesAndGroups(
+                    userId,
+                    UsersRolesCache.StandardRoles.ROLE_GROUP_ADMIN.getRoleName(),
+                    UsersRolesCache.StandardRoles.ROLE_GROUP_LADMIN.getRoleName(),
+                    group.getShortId(),
+                    false
+            );
+        } catch (ITNotFoundException x){
+            log.error("[groups] Group update for a not existing user");
+            throw new ITParseException("groups-invalid-user-request");
+        } catch (ITRightException x) {
+            log.warn("[groups] User {} attempted to update group {} without rights", userId, shortId);
+            throw new ITRightException("groups-group-update-refused");
+        }
+
+        // Apply the requested changes
+        if ( body.getName() != null ) {
+            if ( body.getName().isBlank() ) throw new ITParseException("groups-update-invalid-name");
+            group.setName(body.getName().trim());
+        }
+        if ( body.getDescription() != null ) group.setDescription(body.getDescription());
+        if ( body.getAlertGroup() != null ) group.setAlertGroup(body.getAlertGroup());
+        if ( body.getDefaultFamily() != null ) {
+            String requested = body.getDefaultFamily().trim();
+            if ( requested.compareTo(group.getDefaultFamily()) != 0 ) {
+                group.setDefaultFamily(verifyDefaultFamily(userId, requested));
+            }
+        }
+        group.setModificationDateMs(Now.NowUtcMs());
+        groupsServices.saveGroup(group);
+
+        auditIntegration.auditLog(
+                ModuleCatalog.Modules.GROUPS,
+                ActionCatalog.getActionName(ActionCatalog.Actions.UPDATE),
+                user.getLogin(),
+                "User {0} updated group {1} with shortId {2}, default family {3}",
+                new String[]{user.getLogin(), group.getName(), group.getShortId(), group.getDefaultFamily()}
+        );
+    }
 
 
 

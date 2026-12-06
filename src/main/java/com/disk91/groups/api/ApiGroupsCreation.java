@@ -66,6 +66,8 @@ public class ApiGroupsCreation {
                     "This subgroup must be attached to a group they own, their default group, or a third-party group " +
                     "on which they have an ACL granting them the Group Local Admin right. The group is added to the hierarchy. " +
                     "Root groups can only be created by Group Admins. " +
+                    "An optional default device family can be set, the requester must be able to use it: public family, " +
+                    "shared family visible to the requester, or personal family owned by the requester. " +
                     "Private endpoint accessible to user with an active session and Local Admin right on a group.",
             responses = {
                     @ApiResponse(responseCode = "201", description = "Group created", content = @Content(schema = @Schema(implementation = ActionResult.class))),
@@ -92,6 +94,10 @@ public class ApiGroupsCreation {
             }
             return new ResponseEntity<>(ActionResult.CREATED("groups-group-creation-success"), HttpStatus.CREATED);
         } catch (ITRightException x) {
+            // The default family refusal is reported as is, other right issues keep the generic message
+            if ( "groups-default-family-refused".equals(x.getMessage()) ) {
+                return new ResponseEntity<>(ActionResult.FORBIDDEN(x.getMessage()), HttpStatus.FORBIDDEN);
+            }
             return new ResponseEntity<>(ActionResult.FORBIDDEN("groups-group-creation-right-refused"), HttpStatus.FORBIDDEN);
         } catch (ITParseException | ITNotFoundException x ) {
             return new ResponseEntity<>(ActionResult.BADREQUEST(x.getMessage()), HttpStatus.BAD_REQUEST);

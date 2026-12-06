@@ -20,7 +20,9 @@
 package com.disk91.iot.devices;
 
 import com.disk91.common.tools.exceptions.ITHackerException;
+import com.disk91.common.tools.exceptions.ITNotFoundException;
 import com.disk91.common.tools.exceptions.ITParseException;
+import com.disk91.common.tools.exceptions.ITRightException;
 import com.disk91.devices.api.interfaces.DeviceFamilyAggregationResponseItf;
 import com.disk91.devices.api.interfaces.DeviceFamilyCreateBody;
 import com.disk91.devices.api.interfaces.DeviceFamilyUnitCategoryResponseItf;
@@ -30,8 +32,12 @@ import com.disk91.devices.interfaces.*;
 import com.disk91.devices.mdb.entities.sub.DevFamilyDecoder;
 import com.disk91.devices.mdb.entities.sub.DevFamilyField;
 import com.disk91.devices.mdb.entities.sub.DevFamilyHierarchy;
+import com.disk91.devices.mdb.entities.DeviceFamily;
+import com.disk91.devices.services.DeviceFamilyCache;
 import com.disk91.devices.services.DeviceFamilyService;
 import com.disk91.groups.tools.GroupsHierarchySimplified;
+import com.disk91.users.mdb.entities.User;
+import com.disk91.users.services.UserCommon;
 import com.disk91.users.services.UserGroupRolesService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
@@ -67,6 +73,12 @@ public class DeviceFamilyValidationTests {
 
     @Mock
     private UserGroupRolesService userGroupRolesService;
+
+    @Mock
+    private UserCommon userCommon;
+
+    @Mock
+    private DeviceFamilyCache deviceFamilyCache;
 
     @InjectMocks
     private DeviceFamilyService deviceFamilyService;
@@ -349,6 +361,53 @@ public class DeviceFamilyValidationTests {
         // God admin sees everything, the hierarchy is not computed
         assertTrue(deviceFamilyService.getAccessGroups("admin", true).isEmpty());
         verify(userGroupRolesService, never()).getAvailableGroups(eq("admin"), anyBoolean(), anyBoolean(), anyBoolean());
+    }
+
+    @Test
+    public void testFamilyAssignable() throws Exception {
+        final String publicId = "aaaaaaaaaaaaaaaaaaaaaaaa";
+        final String ownedId = "bbbbbbbbbbbbbbbbbbbbbbbb";
+        final String foreignId = "cccccccccccccccccccccccc";
+        final String sharedId = "dddddddddddddddddddddddd";
+        final String hiddenId = "eeeeeeeeeeeeeeeeeeeeeeee";
+        final String unknownId = "ffffffffffffffffffffffff";
+
+        User user = mock(User.class);
+        lenient().when(user.getLogin()).thenReturn("user");
+        lenient().when(userCommon.getUser("user")).thenReturn(user);
+        lenient().when(userGroupRolesService.getAvailableGroups("user", true, true, false))
+                .thenReturn(List.of(node("parent", node("child"))));
+
+        DeviceFamily pub = DeviceFamily.newDeviceFamily("other", DeviceFamilyScope.PUBLIC, 0);
+        DeviceFamily owned = DeviceFamily.newDeviceFamily("user", DeviceFamilyScope.PERSONAL, 0);
+        DeviceFamily foreign = DeviceFamily.newDeviceFamily("other", DeviceFamilyScope.PERSONAL, 0);
+        DeviceFamily shared = DeviceFamily.newDeviceFamily("other", DeviceFamilyScope.SHARED, 0);
+        shared.setSharedWith(new ArrayList<>(List.of("child")));
+        DeviceFamily hidden = DeviceFamily.newDeviceFamily("other", DeviceFamilyScope.SHARED, 0);
+        hidden.setSharedWith(new ArrayList<>(List.of("elsewhere")));
+        lenient().when(deviceFamilyCache.getFamily(publicId)).thenReturn(pub);
+        lenient().when(deviceFamilyCache.getFamily(ownedId)).thenReturn(owned);
+        lenient().when(deviceFamilyCache.getFamily(foreignId)).thenReturn(foreign);
+        lenient().when(deviceFamilyCache.getFamily(sharedId)).thenReturn(shared);
+        lenient().when(deviceFamilyCache.getFamily(hiddenId)).thenReturn(hidden);
+        lenient().when(deviceFamilyCache.getFamily(unknownId)).thenThrow(new ITNotFoundException("dev-family-not-found"));
+
+        // Public, owned personal and shared with a sub-group of the user groups are accepted
+        assertDoesNotThrow(() -> deviceFamilyService.checkFamilyAssignable("user", publicId));
+        assertDoesNotThrow(() -> deviceFamilyService.checkFamilyAssignable("user", ownedId));
+        assertDoesNotThrow(() -> deviceFamilyService.checkFamilyAssignable("user", sharedId));
+
+        // Foreign personal and shared with a group not visible are refused
+        assertSlug("dev-family-assign-forbidden", ITRightException.class,
+                () -> deviceFamilyService.checkFamilyAssignable("user", foreignId));
+        assertSlug("dev-family-assign-forbidden", ITRightException.class,
+                () -> deviceFamilyService.checkFamilyAssignable("user", hiddenId));
+
+        // Unknown family and invalid id
+        assertSlug("dev-family-not-found", ITNotFoundException.class,
+                () -> deviceFamilyService.checkFamilyAssignable("user", unknownId));
+        assertSlug("dev-family-invalid-id", ITParseException.class,
+                () -> deviceFamilyService.checkFamilyAssignable("user", "{\"$ne\": null}"));
     }
 
     @Test

@@ -96,6 +96,9 @@ public class Group implements CloneableObject<Group> {
     // Alert Group - this group is suitable to report alerts
     protected boolean alertGroup = false;
 
+    // Default device family id for the devices created in this group, empty when not set
+    protected String defaultFamily = "";
+
     // ========================================
     // Initialization
     public void init(String _name,String _description, String _shortId, String _language, boolean _alertGroup) {
@@ -113,6 +116,7 @@ public class Group implements CloneableObject<Group> {
         this.attributes = new ArrayList<>();
         this.referringGroups = new ArrayList<>();
         this.alertGroup = _alertGroup;
+        this.defaultFamily = "";
     }
 
     // ========================================
@@ -143,6 +147,7 @@ public class Group implements CloneableObject<Group> {
         u.setModificationDateMs(modificationDateMs);
         u.setDeletionDateMs(deletionDateMs);
         u.setAlertGroup(alertGroup);
+        u.setDefaultFamily(defaultFamily);
         u.setAttributes(new ArrayList<>());
         for ( GroupAttribute attribute : attributes) {
             u.getAttributes().add(attribute.clone());
@@ -309,5 +314,13 @@ public class Group implements CloneableObject<Group> {
 
     public void setAlertGroup(boolean alertGroup) {
         this.alertGroup = alertGroup;
+    }
+
+    public String getDefaultFamily() {
+        return ( defaultFamily == null ) ? "" : defaultFamily;
+    }
+
+    public void setDefaultFamily(String defaultFamily) {
+        this.defaultFamily = ( defaultFamily == null ) ? "" : defaultFamily;
     }
 }
