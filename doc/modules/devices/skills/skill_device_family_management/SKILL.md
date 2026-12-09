@@ -4,7 +4,7 @@ description: A skill to build the device family management pages (list, search, 
 license: GPL-3.0
 metadata:
   author: "disk91"
-  version: "1.1.0"
+  version: "1.2.0"
 ---
 
 # Device Family Management
@@ -305,9 +305,30 @@ Show an **explanation at the top of the card** (info alert, hidden in read-only 
 | Unit | grouped select (see below) | optional, default `none` |
 | Aggregation | select (see below) | optional, default `none` |
 | Mandatory | toggle | the decoder rejects frames without this field |
+| Encrypted | toggle (lock icon) | the values are stored encrypted with the device key; editable only on **new rows** (creation mode, or rows added during the edition), disabled for the `boolean` type |
 | Actions | move up, move down, remove | |
 
-At most 200 fields. Prefill a new row with type `double`, unit `none`, aggregation `none`.
+At most 200 fields. Prefill a new row with type `double`, unit `none`, aggregation `none`, not encrypted.
+
+#### Field encryption
+
+A field flagged **Encrypted** has its values stored encrypted with a key specific to each device (the key itself is
+never exposed by the backend; the front-end only manages the flag). The choice is made when the field is created and is
+then **final**:
+
+- **New rows** (every row in creation mode, rows added during an edition): the toggle is available when the type is
+  not `boolean`. When the type of an encrypted row is changed to `boolean`, switch the toggle off and show
+  `dev-family-ui-field-encrypted-reset`.
+- **Rows loaded from the saved family** (edition mode): the toggle is **read-only**, show
+  `dev-family-ui-field-encrypted-locked` as tooltip. Removing an encrypted row is still possible.
+- A row is identified as saved by its name in the loaded family: renaming a saved row creates a new field for the
+  backend (the old one is removed), so a renamed row becomes editable again. Keep the original name of each loaded row
+  (`savedNames` in the assets) to decide.
+- Display a lock icon next to the name of encrypted fields in read-only mode.
+- Show the help `dev-family-ui-field-encrypted-help` near the column header.
+- Server errors: `dev-family-field-encrypt-type` (boolean field encrypted), `dev-family-field-encrypt-lock` (the
+  encryption of a saved field was changed).
+- Aggregations stay available on encrypted fields (the backend decrypts, aggregates and encrypts the result).
 
 #### Unit selection, organized by category
 
@@ -371,6 +392,7 @@ Every error body is `{ "status": "...", "message": "<slug>" }`. Always display `
 | 400 | `dev-family-vendor-required`, `dev-family-hierarchy-*`, `dev-family-too-many-types`, `dev-family-tag-*`, `dev-family-too-many-tags` | under the related input of card 2 |
 | 400 / 403 | `dev-family-scope-*`, `dev-family-shared-*`, `dev-family-group-*`, `dev-family-public-*` (including the `*-forbidden` sharing rights errors) | in card 3: the user fixes the sharing without losing the other edits |
 | 400 | `dev-family-field-*`, `dev-family-too-many-fields` | in card 4 (the server does not say which row: keep the client validation precise) |
+| 400 | `dev-family-field-encrypt-lock` | in card 4: the encryption of a saved field was modified, reload the family to restore it |
 | 400 | `dev-family-decoder-*` | in card 5 |
 | 400 | `dev-family-update-conflict` | modal: the family was modified meanwhile, offer to reload it (local changes are lost) |
 | 400 | `dev-family-in-use` | toast (delete only) |
@@ -421,11 +443,11 @@ Authorization: Bearer {{jwt}}
   "icon": "i-lucide-thermometer",
   "dataStruct": [
     { "name": "temperature", "description": "Ambient temperature", "type": "double", "isArray": false,
-      "unit": "celsius", "isMandatory": true, "aggregation": "avg_min_max" },
+      "unit": "celsius", "isMandatory": true, "aggregation": "avg_min_max", "encrypted": false },
     { "name": "humidity", "description": "", "type": "double", "isArray": false,
-      "unit": "%RH", "isMandatory": false, "aggregation": "avg_min_max" },
+      "unit": "%RH", "isMandatory": false, "aggregation": "avg_min_max", "encrypted": false },
     { "name": "battery", "description": "", "type": "integer", "isArray": false,
-      "unit": "percent", "isMandatory": false, "aggregation": "min" }
+      "unit": "percent", "isMandatory": false, "aggregation": "min", "encrypted": true }
   ],
   "decoder": { "type": "object" },
   "tags": ["indoor", "lorawan"],
@@ -515,6 +537,7 @@ These are the default server limits; the server stays the authority and returns 
 | sharedWith | `shared` scope: 1 to 20 groups, no `user_` group; other scopes: empty |
 | fields | ≤ 200; name required, unique, ≤ 64 characters, `^[A-Za-z0-9_-]+$`; description ≤ 500 characters; type required |
 | aggregation | numeric-only aggregations need `integer` / `double`; arrays need an array-compatible aggregation |
+| encrypted | not on `boolean` fields; chosen when the field is created (with the family or added by an update), unchanged afterward |
 | decoder | `object` |
 
 ## i18n

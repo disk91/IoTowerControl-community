@@ -196,6 +196,13 @@ public class CommonConfig {
         return commonTestEnabled;
     }
 
+    // Stop the application once the tests are executed (exit code 0 on success, 1 on failure)
+    @Value("${common.test.exit.after:false}")
+    protected boolean commonTestExitAfter;
+    public boolean isCommonTestExitAfter() {
+        return commonTestExitAfter;
+    }
+
     // ----------------------------------------------
     // Non Community activation (also required the associated classes)
     // ----------------------------------------------

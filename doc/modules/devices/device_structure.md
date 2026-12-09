@@ -82,9 +82,10 @@ The device data structure is defined as follows:
   },
   
   "dataEncrypted": "boolean",     // device data is encrypted flag, this is the flag used to identify if the device data is encrypted
-                                    // The encryption information are stored as part of the attributes.
-  
-  "communicationIds": [            // list of communication ids, this is the list of communication ids used by the device
+                                  // The encryption information are stored as part of the attributes. This is mostly used for the pivot
+                                  // messages, the data can be later stored encrypted or not based on the device family definition.
+  "dataEncryptionKey": "byte[]",  // device specific data encryption key.
+  "communicationIds": [           // list of communication ids, this is the list of communication ids used by the device
     { "type": "string",           // An attribute can be registered to a group for being consumed by a different service
       "params": [ {               // Parameters associated to the attribute
         "key": "string",          // parameter key
@@ -111,3 +112,19 @@ The device data structure is defined as follows:
   ]
 }
 ```
+
+### Data encryption key
+
+`dataEncryptionKey` is a 16 bytes random key created with the device (`Device.createKey()`, an existing key is never
+replaced as the data already encrypted would not be readable anymore). It is stored in the database only: it is never
+returned by an API nor serialized in JSON (`@JsonIgnore`), and it is not copied in the device history.
+
+The values of the device family fields flagged `encrypted` are encrypted with `Device.encrypt(value, serverKey)`
+(String, int or double) and read with `decryptString`, `decryptInt`, `decryptDouble`. The AES key is the server key
+(16 bytes, `devices.data.encryption.key` in `devices.properties`, env `DEVICES_DATA_ENCRYPTION_KEY`, passed as a
+parameter: `devicesConfig.getDevicesDataEncryptionKey()`) xor the device key, with
+an IV defined in the `Device` class. The encryption is deterministic (fixed IV): the same value gives the same encrypted
+value for a given device. Leading / trailing spaces of a string are not preserved, and an empty string stays empty.
+
+Devices created before this feature have no key: their data are considered not encrypted, the key is created
+(`createKey()` then save) when the device needs it. The server key must never change once data are encrypted.

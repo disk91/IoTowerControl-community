@@ -27,12 +27,16 @@ package com.disk91.devices.mdb.entities;
 
 
 import com.disk91.common.tools.CloneableObject;
+import com.disk91.common.tools.EncryptionHelper;
+import com.disk91.common.tools.HexCodingTools;
 import com.disk91.common.tools.Now;
 import com.disk91.common.tools.exceptions.ITNotFoundException;
+import com.disk91.common.tools.exceptions.ITParseException;
 import com.disk91.common.tools.exceptions.ITTooManyException;
 import com.disk91.devices.interfaces.DeviceBatType;
 import com.disk91.devices.interfaces.DeviceState;
 import com.disk91.devices.mdb.entities.sub.*;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.uber.h3core.H3Core;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -43,6 +47,7 @@ import org.springframework.data.mongodb.core.index.CompoundIndexes;
 import org.springframework.data.mongodb.core.mapping.Document;
 
 import java.io.IOException;
+import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -180,8 +185,13 @@ public class Device implements CloneableObject<Device> {
     protected DevLocation location;
 
     // device data is encrypted flag, this is the flag used to identify if the device data is encrypted
-    // The encryption information are stored as part of the attributes.
+    // The encryption information are stored as part of the attributes. This is mostly used for the pivot
+    // messages, the data can be later stored encrypted or not based on the device family definition.
     protected boolean dataEncrypted;
+
+    // device specific data encryption key, never exposed outside the backend (combined with the server key)
+    @JsonIgnore
+    protected byte[] dataEncryptionKey;
 
     // list of communication ids, this is the list of communication ids used by the device
     protected ArrayList<DevAttribute> communicationIds;
@@ -240,11 +250,151 @@ public class Device implements CloneableObject<Device> {
         loc.setReferential("");
         device.setLocation(loc);
         device.setDataEncrypted(false);
+        device.createKey();
         device.setCommunicationIds(new ArrayList<>());
         device.setAttributes(new ArrayList<>());
         device.setAssociatedGroups(new ArrayList<>());
         return device;
     }
+
+    // ========================================
+    // Data encryption
+
+    @Transient
+    public static final int DATA_KEY_SIZE = 16;
+
+    // 16 bytes IV for the AES encryption of the device data
+    @Transient
+    private static final String IV = "7f3a91c45e08b26d13ac5f9e40d72b68";
+
+    /**
+     * Initialize the device data encryption key with a random value when not yet set. An existing key is never
+     * replaced, the data already encrypted with it would not be readable anymore.
+     * @return true when a key has been created, false when the device already had one
+     */
+    public boolean createKey() {
+        if ( this.dataEncryptionKey != null && this.dataEncryptionKey.length == DATA_KEY_SIZE ) return false;
+        byte[] key = new byte[DATA_KEY_SIZE];
+        new SecureRandom().nextBytes(key);
+        this.dataEncryptionKey = key;
+        return true;
+    }
+
+    /**
+     * Return true when the device has a data encryption key
+     * @return true when the key is set
+     */
+    @JsonIgnore
+    public boolean hasDataEncryptionKey() {
+        return ( this.dataEncryptionKey != null && this.dataEncryptionKey.length == DATA_KEY_SIZE );
+    }
+
+    /**
+     * Compose the encryption key: server key (configuration) xor device key, both 16 bytes
+     * @param serverKey - server key from the configuration file (devices.data.encryption.key), 32 hex characters
+     * @return the 16 bytes AES key as an hex string
+     * @throws ITParseException - when one of the keys is missing or has a wrong size
+     */
+    protected String getDataKey(String serverKey) throws ITParseException {
+        if ( !hasDataEncryptionKey() ) throw new ITParseException("dev-encryption-key-not-set");
+        if ( serverKey == null || serverKey.length() != DATA_KEY_SIZE * 2 ) throw new ITParseException("dev-encryption-srvkey-invalid");
+        byte[] _serverKey = HexCodingTools.getByteArrayFromHexString(serverKey);
+        if ( _serverKey.length != DATA_KEY_SIZE ) throw new ITParseException("dev-encryption-srvkey-invalid");
+        byte[] key = new byte[DATA_KEY_SIZE];
+        for ( int i = 0 ; i < DATA_KEY_SIZE ; i++ ) {
+            key[i] = (byte) (_serverKey[i] ^ this.dataEncryptionKey[i]);
+        }
+        return HexCodingTools.bytesToHex(key);
+    }
+
+    /**
+     * Encrypt a String with the device key. Leading / trailing spaces and trailing null characters are not
+     * preserved by the decryption.
+     * @param value - clear text value
+     * @param serverKey - server key from the configuration file
+     * @return the encrypted value, base64 encoded
+     * @throws ITParseException - when the value or a key is missing, or the encryption fails
+     */
+    public String encrypt(String value, String serverKey) throws ITParseException {
+        if ( value == null ) throw new ITParseException("dev-encryption-null-value");
+        String r = EncryptionHelper.encrypt(value, IV, getDataKey(serverKey));
+        if ( r == null ) throw new ITParseException("dev-encryption-failed");
+        return r;
+    }
+
+    /**
+     * Encrypt an integer with the device key
+     * @param value - clear value
+     * @param serverKey - server key from the configuration file
+     * @return the encrypted value, base64 encoded
+     * @throws ITParseException - when a key is missing or the encryption fails
+     */
+    public String encrypt(int value, String serverKey) throws ITParseException {
+        return encrypt(Integer.toString(value), serverKey);
+    }
+
+    /**
+     * Encrypt a double with the device key, the decrypted value is exactly the same (NaN / Infinity included)
+     * @param value - clear value
+     * @param serverKey - server key from the configuration file
+     * @return the encrypted value, base64 encoded
+     * @throws ITParseException - when a key is missing or the encryption fails
+     */
+    public String encrypt(double value, String serverKey) throws ITParseException {
+        return encrypt(Double.toString(value), serverKey);
+    }
+
+    /**
+     * Decrypt a String encrypted with the device key
+     * @param encrypted - encrypted value, base64 encoded
+     * @param serverKey - server key from the configuration file
+     * @return the clear text value
+     * @throws ITParseException - when the value or a key is missing, or the decryption fails
+     */
+    public String decryptString(String encrypted, String serverKey) throws ITParseException {
+        if ( encrypted == null ) throw new ITParseException("dev-encryption-null-value");
+        String r;
+        try {
+            r = EncryptionHelper.decrypt(encrypted, IV, getDataKey(serverKey));
+        } catch (IllegalArgumentException x) {
+            // not a base64 value
+            throw new ITParseException("dev-decryption-failed");
+        }
+        if ( r == null ) throw new ITParseException("dev-decryption-failed");
+        return r;
+    }
+
+    /**
+     * Decrypt an integer encrypted with the device key
+     * @param encrypted - encrypted value, base64 encoded
+     * @param serverKey - server key from the configuration file
+     * @return the clear value
+     * @throws ITParseException - when a key is missing, the decryption fails or the value is not an integer
+     */
+    public int decryptInt(String encrypted, String serverKey) throws ITParseException {
+        try {
+            return Integer.parseInt(decryptString(encrypted, serverKey));
+        } catch (NumberFormatException x) {
+            throw new ITParseException("dev-decryption-failed");
+        }
+    }
+
+    /**
+     * Decrypt a double encrypted with the device key
+     * @param encrypted - encrypted value, base64 encoded
+     * @param serverKey - server key from the configuration file
+     * @return the clear value
+     * @throws ITParseException - when a key is missing, the decryption fails or the value is not a number
+     */
+    public double decryptDouble(String encrypted, String serverKey) throws ITParseException {
+        try {
+            return Double.parseDouble(decryptString(encrypted, serverKey));
+        } catch (NumberFormatException x) {
+            throw new ITParseException("dev-decryption-failed");
+        }
+    }
+
+    // ========================================
 
     public Device clone() {
         Device u = new Device();
@@ -297,6 +447,7 @@ public class Device implements CloneableObject<Device> {
         u.setDynamicLocation(dynamicLocation);
         u.setLocation(location.clone());
         u.setDataEncrypted(dataEncrypted);
+        u.setDataEncryptionKey(( dataEncryptionKey != null ) ? dataEncryptionKey.clone() : null);
         u.setCommunicationIds(new ArrayList<>());
         for (DevAttribute communicationId : communicationIds) {
             u.getCommunicationIds().add(communicationId.clone());
@@ -695,6 +846,16 @@ public class Device implements CloneableObject<Device> {
 
     public void setDataEncrypted(boolean dataEncrypted) {
         this.dataEncrypted = dataEncrypted;
+    }
+
+    @JsonIgnore
+    public byte[] getDataEncryptionKey() {
+        return dataEncryptionKey;
+    }
+
+    @JsonIgnore
+    public void setDataEncryptionKey(byte[] dataEncryptionKey) {
+        this.dataEncryptionKey = dataEncryptionKey;
     }
 
     public ArrayList<DevAttribute> getCommunicationIds() {

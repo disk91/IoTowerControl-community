@@ -65,7 +65,7 @@ import java.util.List;
  *     user group visible (group hierarchy), god admin sees all
  *  6b. Group default family: public, owned personal and visible shared families accepted, foreign personal,
  *     not visible shared, invalid or unknown ids rejected, on group update and creation
- *  7. Update: owner update, version kept, foreign update refused, god admin update allowed
+ *  7. Update: owner update, version kept, field encryption chosen when the field is created and locked afterward (boolean refused), foreign update refused, god admin update allowed
  *  8. Search and hierarchy navigation: vendor / type / model / version, tags, name, accessible tag list
  *  9. Deletion: foreign refused, owner accepted, not found afterward
  */
@@ -638,6 +638,69 @@ public class DevicesTestsService {
             u.setScope(DeviceFamilyScope.PUBLIC);
             deviceFamilyService.updateFamily(login, false, true, personalId, u, req);
         });
+
+        // Field encryption: chosen at the creation, locked afterward
+        expectFailure("Encrypted boolean field", ITParseException.class, "dev-family-field-encrypt-type", () -> {
+            DeviceFamilyCreateBody b = validBody("ITC Test Encrypted Bool", DeviceFamilyScope.PERSONAL);
+            DevFamilyField f = field("flag", DeviceFamilyFieldType.BOOLEAN, null, null);
+            f.setEncrypted(true);
+            b.getDataStruct().add(f);
+            deviceFamilyService.createFamily(login, false, false, b, req);
+        });
+        final String encryptedId;
+        try {
+            DeviceFamilyCreateBody b = validBody("ITC Test Encrypted", DeviceFamilyScope.PERSONAL);
+            DevFamilyField secret = field("secret", DeviceFamilyFieldType.STRING, null, null);
+            secret.setEncrypted(true);
+            b.getDataStruct().add(secret);
+            DeviceFamilyResponseItf r = deviceFamilyService.createFamily(login, false, false, b, req);
+            encryptedId = r.getId();
+            check(r.getDataStruct().stream().anyMatch(f -> f.getName().equals("secret") && f.getEncrypted())
+                    && r.getDataStruct().stream().filter(f -> !f.getName().equals("secret")).noneMatch(DevFamilyField::getEncrypted),
+                    "Encrypted field created");
+
+            // Same flags with a new clear field accepted
+            DeviceFamilyUpdateBody u = new DeviceFamilyUpdateBody();
+            ArrayList<DevFamilyField> ds = new ArrayList<>(r.getDataStruct());
+            ds.add(field("rssi", DeviceFamilyFieldType.INTEGER, null, null));
+            u.setDataStruct(ds);
+            r = deviceFamilyService.updateFamily(login, false, false, encryptedId, u, req);
+            check(r.getDataStruct().size() == 5 && r.getDataStruct().stream().anyMatch(f -> f.getName().equals("secret") && f.getEncrypted()),
+                    "Encryption kept on update");
+        } catch (ITParseException x) {
+            throw x;
+        } catch (Exception x) {
+            throw new ITParseException("[devices] encrypted family failed " + x.getMessage());
+        }
+        expectFailure("Encryption removed on update", ITParseException.class, "dev-family-field-encrypt-lock", () -> {
+            DeviceFamilyUpdateBody u = new DeviceFamilyUpdateBody();
+            ArrayList<DevFamilyField> ds = new ArrayList<>(deviceFamilyService.getFamily(login, false, encryptedId, req).getDataStruct());
+            ds.replaceAll(f -> { DevFamilyField c = f.clone(); c.setEncrypted(false); return c; });
+            u.setDataStruct(ds);
+            deviceFamilyService.updateFamily(login, false, false, encryptedId, u, req);
+        });
+        try {
+            // A field added by an update can be encrypted
+            DeviceFamilyUpdateBody u = new DeviceFamilyUpdateBody();
+            ArrayList<DevFamilyField> ds = new ArrayList<>(deviceFamilyService.getFamily(login, false, encryptedId, req).getDataStruct());
+            DevFamilyField f = field("late", DeviceFamilyFieldType.STRING, null, null);
+            f.setEncrypted(true);
+            ds.add(f);
+            u.setDataStruct(ds);
+            DeviceFamilyResponseItf r = deviceFamilyService.updateFamily(login, false, false, encryptedId, u, req);
+            check(r.getDataStruct().stream().anyMatch(x -> x.getName().equals("late") && x.getEncrypted()), "Encrypted field added on update");
+        } catch (ITParseException x) {
+            throw x;
+        } catch (Exception x) {
+            throw new ITParseException("[devices] encrypted field addition failed " + x.getMessage());
+        }
+        try {
+            // Removed so the search counts are not impacted
+            deviceFamilyService.deleteFamily(login, false, encryptedId, req);
+            commonTestsService.success("[devices] Encrypted family removed");
+        } catch (Exception x) {
+            throw new ITParseException("[devices] encrypted family deletion failed " + x.getMessage());
+        }
         expectFailure("Owner adds a foreign group", ITRightException.class, "dev-family-group-forbidden", () -> {
             DeviceFamilyUpdateBody u = new DeviceFamilyUpdateBody();
             u.setSharedWith(new ArrayList<>(List.of(ownedGroup.getShortId(), foreignGroup.getShortId())));

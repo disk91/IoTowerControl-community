@@ -33,7 +33,6 @@ import org.springframework.data.mongodb.core.mapping.Document;
 
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.List;
 
 /**
  * DeviceFamily - Information common to a family of devices: the structure of the data produced by the devices,

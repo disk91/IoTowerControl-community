@@ -358,6 +358,8 @@ public class DeviceFamilyService {
             // Numeric aggregations need numeric scalar values
             if ( aggregation.isNumericOnly() && !f.getType().isNumeric() ) throw new ITParseException("dev-family-field-aggr-type");
             if ( f.getIsArray() && !aggregation.isArrayCompatible() ) throw new ITParseException("dev-family-field-aggr-array");
+            // Encryption works on string and numeric values
+            if ( f.getEncrypted() && f.getType() == DeviceFamilyFieldType.BOOLEAN ) throw new ITParseException("dev-family-field-encrypt-type");
 
             DevFamilyField n = new DevFamilyField();
             n.setName(name);
@@ -367,9 +369,34 @@ public class DeviceFamilyService {
             n.setUnit(unit);
             n.setIsMandatory(f.getIsMandatory());
             n.setAggregation(aggregation);
+            n.setEncrypted(f.getEncrypted());
             result.add(n);
         }
         return result;
+    }
+
+    /**
+     * Verify the encryption choice of the existing fields is not modified by an update. The encryption of a field is
+     * chosen when the field is created (family creation, or field added by an update, its data only start arriving
+     * from that moment): an existing field keeps its encryption flag.
+     * @param previous - data structure before the update
+     * @param updated - validated data structure requested by the update
+     * @throws ITParseException - when the encryption of an existing field is changed
+     */
+    public static void checkEncryptionUnchanged(List<DevFamilyField> previous, List<DevFamilyField> updated)
+            throws ITParseException {
+        HashMap<String, Boolean> before = new HashMap<>();
+        if ( previous != null ) {
+            for ( DevFamilyField f : previous ) {
+                if ( f != null && f.getName() != null ) before.put(f.getName(), f.getEncrypted());
+            }
+        }
+        if ( updated == null ) return;
+        for ( DevFamilyField f : updated ) {
+            Boolean was = before.get(f.getName());
+            // New field: free choice
+            if ( was != null && f.getEncrypted() != was ) throw new ITParseException("dev-family-field-encrypt-lock");
+        }
     }
 
     /**
@@ -659,7 +686,11 @@ public class DeviceFamilyService {
         if ( body.getName() != null ) f.setName(validateName(body.getName(), requester));
         if ( body.getDescription() != null ) f.setDescription(validateDescription(body.getDescription(), requester));
         if ( body.getIcon() != null ) f.setIcon(validateIcon(body.getIcon(), requester));
-        if ( body.getDataStruct() != null ) f.setDataStruct(validateDataStruct(body.getDataStruct(), requester));
+        if ( body.getDataStruct() != null ) {
+            ArrayList<DevFamilyField> dataStruct = validateDataStruct(body.getDataStruct(), requester);
+            checkEncryptionUnchanged(f.getDataStruct(), dataStruct);
+            f.setDataStruct(dataStruct);
+        }
         if ( body.getDecoder() != null ) f.setDecoder(validateDecoder(body.getDecoder()));
         if ( body.getTags() != null ) f.setTags(validateTags(body.getTags(), requester));
         if ( body.getHierarchy() != null ) f.setHierarchy(validateHierarchy(body.getHierarchy(), requester));

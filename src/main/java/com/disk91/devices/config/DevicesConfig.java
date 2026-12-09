@@ -20,6 +20,7 @@
 
 package com.disk91.devices.config;
 
+import jakarta.annotation.PostConstruct;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -206,6 +207,27 @@ public class DevicesConfig {
     protected int devicesFamilyTagsListMax;
     public int getDevicesFamilyTagsListMax() {
         return devicesFamilyTagsListMax;
+    }
+
+    // ----------------------------------------------
+    // Device data encryption
+    // ----------------------------------------------
+
+    // Server key combined with each device key to encrypt the data fields (16 bytes, 32 hex characters)
+    @Value("${devices.data.encryption.key:06d5741398e30772278d14c5e5c4a43e}")
+    protected String devicesDataEncryptionKey;
+    public String getDevicesDataEncryptionKey() {
+        return devicesDataEncryptionKey;
+    }
+
+    /**
+     * Verify the data encryption key format at startup, the encryption fails with an invalid key
+     */
+    @PostConstruct
+    private void checkDataEncryptionKey() {
+        if ( devicesDataEncryptionKey == null || !devicesDataEncryptionKey.matches("^[0-9a-fA-F]{32}$") ) {
+            log.error("[devices] devices.data.encryption.key must be 32 hexadecimal characters, the device data encryption will fail");
+        }
     }
 
 }

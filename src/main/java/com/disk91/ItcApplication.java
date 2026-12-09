@@ -30,12 +30,23 @@ public class ItcApplication implements CommandLineRunner, ExitCodeGenerator {
 
     public static boolean requestingExitForStartupFailure = false;
 
+    // Set by the tests execution when the application must stop once the tests are done
+    public static volatile boolean requestingExitAfterTests = false;
+    public static volatile int testsExitCode = 0;
+
     public static ApplicationContext context;
 
     public static void main(String[] args) {
         context = SpringApplication.run(ItcApplication.class, args);
         if (ItcApplication.requestingExitForStartupFailure) {
             exit();
+        }
+        if (ItcApplication.requestingExitAfterTests) {
+            // The tests are executed in run(), called by SpringApplication.run: the context can be closed safely here
+            final int code = testsExitCode;
+            SpringApplication.exit(context, () -> code);
+            System.out.println("------------- TESTS DONE, EXIT CODE " + code + " --------------");
+            System.exit(code);
         }
     }
 
@@ -117,12 +128,21 @@ public class ItcApplication implements CommandLineRunner, ExitCodeGenerator {
                 captureTestsService.cleanTests();
                 ticketsTestsService.cleanTests();
                 System.out.println(ANSI_GREEN+"================ TESTS SUCCESS ========================"+ANSI_RESET);
+                testsExitCode = 0;
             } catch (ITParseException e) {
                 System.out.println(ANSI_RED+"[ERROR] "+e.getMessage()+ANSI_RESET);
                 System.out.println(ANSI_RED+"================ TESTS FAILED ========================"+ANSI_RESET);
-                exit();
+                testsExitCode = 1;
+                // With the exit option, main() closes the context and stops with the exit code
+                if ( !commonConfig.isCommonTestExitAfter() ) exit();
+            } catch (RuntimeException e) {
+                System.out.println(ANSI_RED+"[ERROR] Unexpected "+e+ANSI_RESET);
+                System.out.println(ANSI_RED+"================ TESTS FAILED ========================"+ANSI_RESET);
+                testsExitCode = 1;
+                if ( !commonConfig.isCommonTestExitAfter() ) throw e;
             } finally {
                 commonTestsService.setFunctionalTestsRunning(false);
+                requestingExitAfterTests = commonConfig.isCommonTestExitAfter();
             }
         }
     }

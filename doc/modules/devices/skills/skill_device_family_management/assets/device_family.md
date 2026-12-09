@@ -31,6 +31,8 @@ export interface DevFamilyField {
     /** When true, frames without this field are rejected */
     isMandatory: boolean;
     aggregation: DeviceFamilyAggregationValue;
+    /** Values stored encrypted with the device key; chosen when the field is created, never on a boolean field */
+    encrypted: boolean;
 }
 
 /** Decoder configuration */
@@ -396,6 +398,7 @@ export function validateFamily(f: DeviceFamilyCreateBody): Record<string, string
         seen.add(n);
         if ((d.description ?? '').length > 500) e['field.' + i + '.description'] = 'dev-family-field-desc-long';
         if (!d.type) e['field.' + i + '.type'] = 'dev-family-field-type-invalid';
+        if (d.encrypted && d.type === 'boolean') e['field.' + i + '.encrypted'] = 'dev-family-field-encrypt-type';
     });
 
     if (f.decoder?.type !== 'object') e.decoder = 'dev-family-decoder-not-impl';
@@ -420,14 +423,49 @@ export function newFamilyForm(): DeviceFamilyCreateBody {
 
 /** New data model row */
 export function newField(): DevFamilyField {
-    return { name: '', description: '', type: 'double', isArray: false, unit: 'none', isMandatory: false, aggregation: 'none' };
+    return { name: '', description: '', type: 'double', isArray: false, unit: 'none', isMandatory: false, aggregation: 'none', encrypted: false };
+}
+
+/**
+ * Names of the fields of the saved family (edition mode), computed once when the family is loaded:
+ * savedNames = new Set(family.dataStruct.map(d => d.name)). Empty in creation mode.
+ */
+export type SavedNames = Set<string>;
+
+/**
+ * The encryption flag is chosen when the field is created (new family, or field added during an edition), never on
+ * a boolean field. A field already saved keeps its flag: its toggle is read-only.
+ */
+export function canEditEncryption(mode: 'create' | 'edit' | 'view', field: DevFamilyField, savedNames: SavedNames): boolean {
+    if (mode === 'view' || field.type === 'boolean') return false;
+    return !savedNames.has(field.name.trim());
+}
+
+/** Call when the type of a row changes: a boolean field can't be encrypted */
+export function fixEncryption(field: DevFamilyField, notify: (slug: string) => void): void {
+    if (field.encrypted && field.type === 'boolean') {
+        field.encrypted = false;
+        notify('dev-family-ui-field-encrypted-reset');
+    }
+}
+
+/** Tooltip of the encryption toggle */
+export function encryptionTooltip(mode: 'create' | 'edit' | 'view', field: DevFamilyField, savedNames: SavedNames): string {
+    if (field.type === 'boolean') return 'dev-family-ui-field-encrypted-bool';
+    return canEditEncryption(mode, field, savedNames) ? 'dev-family-ui-field-encrypted-help' : 'dev-family-ui-field-encrypted-locked';
+}
+
+/** A saved row renamed back to its saved name gets its saved flag back, the backend refuses any other value */
+export function restoreSavedEncryption(field: DevFamilyField, saved: DevFamilyField[]): void {
+    const s = saved.find(d => d.name === field.name.trim());
+    if (s) field.encrypted = !!s.encrypted;
 }
 
 /** Form loaded from an existing family (edition) */
 export function formFromFamily(f: DeviceFamily): DeviceFamilyCreateBody {
     return {
         scope: f.scope, sharedWith: [...(f.sharedWith ?? [])], name: f.name, description: f.description ?? '',
-        icon: f.icon ?? '', dataStruct: f.dataStruct.map(d => ({ ...d })), decoder: { ...f.decoder },
+        icon: f.icon ?? '', dataStruct: f.dataStruct.map(d => ({ ...d, encrypted: !!d.encrypted })), decoder: { ...f.decoder },
         tags: [...(f.tags ?? [])],
         hierarchy: { ...f.hierarchy, type: [...(f.hierarchy.type ?? [])] },
     };

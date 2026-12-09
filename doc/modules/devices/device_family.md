@@ -41,6 +41,7 @@ In general, a device family is read-only for users who are not its creators.
             "name" : "string",        // name of the field, this is the name of the field, used by the decoder, must match the name of the field in the decoder output
             "description" : "string", // description of the field, this is a free text description of the field, given by device owner or manager
             "type" : enum("string", "integer", "double", "boolean"), // type of the field, this is the type of the field, given by device owner or manager
+            "encrypted" : "boolean",  // is the field encrypted, this is a boolean indicating if the field must be stored encrypted or not. default false.
             "isArray" : "boolean",     // is the field an array, this is a boolean indicating if the field is an array or not, given by device owner or manager
             "unit" : enum(            // unit of the field, this is the unit of the field, given by device owner or manager
                 "none", 
@@ -118,6 +119,13 @@ calculated fields. This structure therefore defines all fields that can be calcu
 
 The field name must be unique within the structure, as it will be the ID used to reference it. This field must not contain spaces. 
 
+A field can be stored **encrypted** (`encrypted: true`) with the key of each device (see the device structure). The
+choice is made when the field is created, with the family or when the field is added by an update (its data only start
+arriving from that moment); afterward, an update can't change the encryption of an existing field, so the stored values
+of a field are always in the same form. The boolean type can't be encrypted, string, integer and double fields can
+(arrays are encrypted value by value). Aggregations remain possible on encrypted fields: the data are decrypted, aggregated
+and the result is encrypted again.
+
 ### APIs
 
 #### Device Family Creation
@@ -193,6 +201,9 @@ Error slugs are listed in [i18n.md](./i18n.md), examples in [device-family-test.
 - Hierarchy values and tags are free-form, normalized to lower case (trimmed, spaces collapsed) so the lists stay consistent.
 - Data fields: unique names (`[A-Za-z0-9_-]`), `unit` and `aggregation` default to `none`. `sum`, `avg_min_max`, `min`, `max`,
   `increase`, `counter` require an `integer` / `double` non-array field; arrays accept `none`, `count`, `first`, `last`.
+- Data field encryption: `encrypted` is chosen when the field is created (family creation or field added by an update).
+  On update, an existing field keeps its value (`dev-family-field-encrypt-lock`); `boolean` fields can't be encrypted
+  (`dev-family-field-encrypt-type`).
 - Only the `object` decoder is accepted for now.
 - Units are grouped in categories (`DeviceFamilyUnitCategory`). i18n keys are derived from the enum constant names:
   `dev-unit-cat-<category>`, `dev-unit-<unit>` / `dev-unit-<unit>-note`, `dev-aggr-<aggregation>` / `dev-aggr-<aggregation>-note`.

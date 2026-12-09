@@ -79,6 +79,14 @@ public class DevFamilyField implements CloneableObject<DevFamilyField> {
     )
     protected DeviceFamilyAggregation aggregation;
 
+    @Schema(
+            description = "When true, the field values are stored encrypted with the device key. Chosen when the field " +
+                    "is created (with the family or added by an update), it can't be changed later. Not available for the boolean type.",
+            example = "false",
+            requiredMode = Schema.RequiredMode.NOT_REQUIRED
+    )
+    protected boolean encrypted = false;
+
     // === CLONE ===
 
     /**
@@ -94,6 +102,7 @@ public class DevFamilyField implements CloneableObject<DevFamilyField> {
         f.setUnit(unit);
         f.setIsMandatory(isMandatory);
         f.setAggregation(aggregation);
+        f.setEncrypted(encrypted);
         return f;
     }
 
@@ -153,5 +162,13 @@ public class DevFamilyField implements CloneableObject<DevFamilyField> {
 
     public void setAggregation(DeviceFamilyAggregation aggregation) {
         this.aggregation = aggregation;
+    }
+
+    public boolean getEncrypted() {
+        return encrypted;
+    }
+
+    public void setEncrypted(boolean encrypted) {
+        this.encrypted = encrypted;
     }
 }

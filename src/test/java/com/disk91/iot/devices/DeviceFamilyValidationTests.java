@@ -211,6 +211,60 @@ public class DeviceFamilyValidationTests {
     }
 
     @Test
+    public void testFieldEncryption() throws Exception {
+        // The flag is kept by the validation, boolean fields can't be encrypted
+        DevFamilyField enc = field("secret", DeviceFamilyFieldType.STRING, null);
+        enc.setEncrypted(true);
+        DevFamilyField num = field("level", DeviceFamilyFieldType.DOUBLE, DeviceFamilyAggregation.AVG_MIN_MAX);
+        num.setEncrypted(true);
+        List<DevFamilyField> r = deviceFamilyService.validateDataStruct(List.of(enc, num, field("clear", DeviceFamilyFieldType.INTEGER, null)), "test");
+        assertTrue(r.get(0).getEncrypted());
+        assertTrue(r.get(1).getEncrypted());
+        assertFalse(r.get(2).getEncrypted(), "not encrypted by default");
+        assertTrue(r.get(0).clone().getEncrypted(), "clone keeps the flag");
+
+        DevFamilyField bool = field("flag", DeviceFamilyFieldType.BOOLEAN, null);
+        bool.setEncrypted(true);
+        assertSlug("dev-family-field-encrypt-type", ITParseException.class,
+                () -> deviceFamilyService.validateDataStruct(List.of(bool), "test"));
+
+        // JSON property name
+        DevFamilyField parsed = mapper.readValue("{\"name\":\"x\",\"type\":\"string\",\"encrypted\":true}", DevFamilyField.class);
+        assertTrue(parsed.getEncrypted());
+        assertTrue(mapper.writeValueAsString(parsed).contains("\"encrypted\":true"));
+    }
+
+    @Test
+    public void testEncryptionLockedOnUpdate() throws Exception {
+        DevFamilyField enc = field("secret", DeviceFamilyFieldType.STRING, null);
+        enc.setEncrypted(true);
+        DevFamilyField clear = field("clear", DeviceFamilyFieldType.DOUBLE, null);
+        List<DevFamilyField> previous = List.of(enc, clear);
+
+        // Same flags, description change and removal are accepted
+        DevFamilyField enc2 = enc.clone();
+        enc2.setDescription("changed");
+        assertDoesNotThrow(() -> DeviceFamilyService.checkEncryptionUnchanged(previous, List.of(enc2, clear.clone())));
+        assertDoesNotThrow(() -> DeviceFamilyService.checkEncryptionUnchanged(previous, List.of(clear.clone())));
+        assertDoesNotThrow(() -> DeviceFamilyService.checkEncryptionUnchanged(previous,
+                List.of(enc.clone(), clear.clone(), field("added", DeviceFamilyFieldType.INTEGER, null))));
+
+        // Encryption removed or added on an existing field
+        DevFamilyField decrypted = enc.clone();
+        decrypted.setEncrypted(false);
+        assertSlug("dev-family-field-encrypt-lock", ITParseException.class,
+                () -> DeviceFamilyService.checkEncryptionUnchanged(previous, List.of(decrypted, clear.clone())));
+        DevFamilyField encrypted = clear.clone();
+        encrypted.setEncrypted(true);
+        assertSlug("dev-family-field-encrypt-lock", ITParseException.class,
+                () -> DeviceFamilyService.checkEncryptionUnchanged(previous, List.of(enc.clone(), encrypted)));
+        // A field added by an update can be encrypted, its data only start arriving from that moment
+        DevFamilyField added = field("added", DeviceFamilyFieldType.STRING, null);
+        added.setEncrypted(true);
+        assertDoesNotThrow(() -> DeviceFamilyService.checkEncryptionUnchanged(previous, List.of(enc.clone(), clear.clone(), added)));
+    }
+
+    @Test
     public void testAggregationCompatibility() throws Exception {
         // Count-like aggregations are accepted on string arrays
         DevFamilyField f = field("events", DeviceFamilyFieldType.STRING, DeviceFamilyAggregation.COUNT);
