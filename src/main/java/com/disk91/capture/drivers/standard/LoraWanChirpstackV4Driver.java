@@ -44,6 +44,7 @@ import com.disk91.devices.mdb.entities.sub.DevHardwareId;
 import com.disk91.devices.mdb.entities.sub.DeviceHistoryReason;
 import com.disk91.devices.services.DeviceCache;
 import com.disk91.devices.services.DevicesNwkCache;
+import com.disk91.groups.mdb.entities.Group;
 import com.disk91.groups.services.GroupsServices;
 import com.disk91.users.mdb.entities.User;
 import com.disk91.users.services.UserCommon;
@@ -171,7 +172,7 @@ public class LoraWanChirpstackV4Driver extends AbstractProtocol {
             try {
                 if (endpoint.getOneField("protocol-auto-create").startsWith("true")) {
                     String group = endpoint.getOneField("protocol-auto-create-group");
-                    if (!group.startsWith("__none__")) {
+                    if (group != null && !group.startsWith("__none__")) {
                         // We have a default group identified for creation.
                         userCommon.getUserWithRolesAndGroups(
                                 jwtUser,
@@ -188,7 +189,15 @@ public class LoraWanChirpstackV4Driver extends AbstractProtocol {
                         dev.setDevState(DeviceState.OPEN);
                         dev.setLastSeenDateMs(Now.NowUtcMs());
                         dev.addOneCommunicationId("LoRa", "deveui", devEui);
-                        // @TODO - We will need to add the information herited from the device type profile
+                        // Find the associated device family
+                        try {
+                            Group g = groupsServices.getGroupByShortId(group);
+                            if (g.getDefaultFamily() != null && !g.getDefaultFamily().isEmpty()) {
+                                dev.setFamilyId(g.getDefaultFamily());
+                            }
+                        } catch (ITNotFoundException e) {
+                            // No group found but default group set... let's assume no data to enrich
+                        }
                         dev.getAssociatedGroups().add(DevGroupAssociated.newGroupAssociated(group));
                         d = devicesNwkCache.createDevice(dev,"LoRa", "deveui", devEui);
                         if ( d != null  ) {
@@ -236,7 +245,7 @@ public class LoraWanChirpstackV4Driver extends AbstractProtocol {
                     // save the device with history reason as the configuration changed, we saves the previous values
                     devicesNwkCache.saveDevice(d, DeviceHistoryReason.DEVICE_UPDATE);
                 } else {
-                    // no need to flush the NwkCache as this is just a id cache, not impacted by the change
+                    // no need to flush the NwkCache as this is just an id cache, not impacted by the change
                     devicesNwkCache.saveDevice(d, DeviceHistoryReason.NO_REASON);
                 }
 

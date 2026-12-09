@@ -51,6 +51,7 @@ import com.disk91.devices.mdb.entities.sub.DevAttribute;
 import com.disk91.devices.mdb.entities.sub.DevGroupAssociated;
 import com.disk91.devices.mdb.entities.sub.DevHardwareId;
 import com.disk91.devices.services.DevicesNwkCache;
+import com.disk91.groups.mdb.entities.Group;
 import com.disk91.groups.services.GroupsServices;
 import com.disk91.users.mdb.entities.User;
 import com.disk91.users.services.UserCommon;
@@ -179,7 +180,7 @@ public class SigfoxV2Driver extends AbstractProtocol {
             try {
                 if (endpoint.getOneField("protocol-sigfox-auto-create").startsWith("true")) {
                     String group = endpoint.getOneField("protocol-sigfox-auto-create-group");
-                    if (!group.startsWith("__none__")) {
+                    if (group != null && !group.startsWith("__none__")) {
                         // We have a default group identified for creation.
                         userCommon.getUserWithRolesAndGroups(
                                 jwtUser,
@@ -196,7 +197,15 @@ public class SigfoxV2Driver extends AbstractProtocol {
                         dev.setDevState(DeviceState.OPEN);
                         dev.setLastSeenDateMs(Now.NowUtcMs());
                         dev.addOneCommunicationId("sigfox", "deveui", nwkName);
-                        // @TODO - We will need to add the information herited from the devce type profile
+                        // Find the associated device family
+                        try {
+                            Group g = groupsServices.getGroupByShortId(group);
+                            if (g.getDefaultFamily() != null && !g.getDefaultFamily().isEmpty()) {
+                                dev.setFamilyId(g.getDefaultFamily());
+                            }
+                        } catch (ITNotFoundException e) {
+                            // No group found but default group set... let's assume no data to enrich
+                        }
                         dev.getAssociatedGroups().add(DevGroupAssociated.newGroupAssociated(group));
                         d = devicesNwkCache.createDevice(dev,"sigfox", "deveui", nwkName);
                         if ( d != null  ) {
