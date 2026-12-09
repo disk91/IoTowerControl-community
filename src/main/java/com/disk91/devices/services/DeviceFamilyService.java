@@ -333,6 +333,7 @@ public class DeviceFamilyService {
         if ( fields.size() > devicesConfig.getDevicesFamilyFieldsMax() ) throw new ITParseException("dev-family-too-many-fields");
 
         HashSet<String> names = new HashSet<>();
+        EnumSet<DeviceCharacteristic> characteristics = EnumSet.noneOf(DeviceCharacteristic.class);
         for ( DevFamilyField f : fields ) {
             if ( f == null ) throw new ITParseException("dev-family-field-invalid");
 
@@ -361,6 +362,15 @@ public class DeviceFamilyService {
             // Encryption works on string and numeric values
             if ( f.getEncrypted() && f.getType() == DeviceFamilyFieldType.BOOLEAN ) throw new ITParseException("dev-family-field-encrypt-type");
 
+            // Device characteristic: one numeric value copied in the device (clear), the unit gives the characteristic
+            if ( f.getIsDeviceCharacteristic() ) {
+                if ( !f.getType().isNumeric() || f.getIsArray() ) throw new ITParseException("dev-family-field-char-type");
+                if ( f.getEncrypted() ) throw new ITParseException("dev-family-field-char-crypt");
+                DeviceCharacteristic c = DeviceCharacteristic.fromUnit(unit);
+                if ( c == null ) throw new ITParseException("dev-family-field-char-unit");
+                if ( !characteristics.add(c) ) throw new ITParseException("dev-family-field-char-dup");
+            }
+
             DevFamilyField n = new DevFamilyField();
             n.setName(name);
             n.setDescription(desc);
@@ -370,7 +380,14 @@ public class DeviceFamilyService {
             n.setIsMandatory(f.getIsMandatory());
             n.setAggregation(aggregation);
             n.setEncrypted(f.getEncrypted());
+            n.setIsDeviceCharacteristic(f.getIsDeviceCharacteristic());
             result.add(n);
+        }
+
+        // A position needs both latitude and longitude, altitude and accuracy complete it
+        boolean anyPosition = characteristics.stream().anyMatch(DeviceCharacteristic::isPosition);
+        if ( anyPosition && !(characteristics.contains(DeviceCharacteristic.LATITUDE) && characteristics.contains(DeviceCharacteristic.LONGITUDE)) ) {
+            throw new ITParseException("dev-family-field-char-position");
         }
         return result;
     }

@@ -57,6 +57,11 @@ The device data structure is defined as follows:
   "batteryCapacity" : "number",   // capacity of the battery used in the device, this allows some autonomy calculation, in mAh
   "batteryLowLevel" : "number",   // low level of the battery used in the device, when 0, a default base on type applies, in mV
   "batteryLevel" : "number",      // level of the battery used in the device, in mV
+  "batteryPercent" : "number",    // last known battery level in percent, -1 when unknown
+  "batteryUpdateMs" : "number",   // date of the last battery state update in MS since epoch, 0 when never updated
+                                  // batteryLevel / batteryPercent are updated from the device family fields marked
+                                  // isDeviceCharacteristic (Device.updateCharacteristics): the latest value is kept,
+                                  // older ones are ignored. The location is updated the same way from the position fields.
   
   "createdBy": "string",          // user login of the creator
   "createdOnMs": "number",        // device creation date in MS since epoch

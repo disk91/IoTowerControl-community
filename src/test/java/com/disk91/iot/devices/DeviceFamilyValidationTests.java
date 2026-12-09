@@ -234,6 +234,93 @@ public class DeviceFamilyValidationTests {
         assertTrue(mapper.writeValueAsString(parsed).contains("\"encrypted\":true"));
     }
 
+    private DevFamilyField characteristic(String name, DeviceFamilyFieldType type, DeviceFamilyFieldUnit unit) {
+        DevFamilyField f = field(name, type, DeviceFamilyAggregation.LAST);
+        f.setUnit(unit);
+        f.setIsDeviceCharacteristic(true);
+        return f;
+    }
+
+    @Test
+    public void testCharacteristicFromUnit() {
+        assertEquals(DeviceCharacteristic.BATTERY_VOLTAGE, DeviceCharacteristic.fromUnit(DeviceFamilyFieldUnit.MILLI_VOLT));
+        assertEquals(DeviceCharacteristic.BATTERY_VOLTAGE, DeviceCharacteristic.fromUnit(DeviceFamilyFieldUnit.VOLT));
+        assertEquals(DeviceCharacteristic.BATTERY_LEVEL, DeviceCharacteristic.fromUnit(DeviceFamilyFieldUnit.PERCENT));
+        assertEquals(DeviceCharacteristic.LATITUDE, DeviceCharacteristic.fromUnit(DeviceFamilyFieldUnit.LATITUDE));
+        assertEquals(DeviceCharacteristic.LONGITUDE, DeviceCharacteristic.fromUnit(DeviceFamilyFieldUnit.LONGITUDE));
+        assertEquals(DeviceCharacteristic.ALTITUDE, DeviceCharacteristic.fromUnit(DeviceFamilyFieldUnit.ALTITUDE));
+        assertEquals(DeviceCharacteristic.LOCATION_ACCURACY, DeviceCharacteristic.fromUnit(DeviceFamilyFieldUnit.ACCURACY_METER));
+        assertNull(DeviceCharacteristic.fromUnit(DeviceFamilyFieldUnit.HDOP));
+        assertNull(DeviceCharacteristic.fromUnit(DeviceFamilyFieldUnit.CELSIUS));
+        assertNull(DeviceCharacteristic.fromUnit(null));
+        assertTrue(DeviceCharacteristic.ALTITUDE.isPosition());
+        assertFalse(DeviceCharacteristic.BATTERY_LEVEL.isPosition());
+    }
+
+    @Test
+    public void testDeviceCharacteristic() throws Exception {
+        // Battery and position characteristics accepted, flag kept, default false
+        List<DevFamilyField> r = deviceFamilyService.validateDataStruct(List.of(
+                characteristic("vbat", DeviceFamilyFieldType.INTEGER, DeviceFamilyFieldUnit.MILLI_VOLT),
+                characteristic("bat", DeviceFamilyFieldType.DOUBLE, DeviceFamilyFieldUnit.PERCENT),
+                characteristic("lat", DeviceFamilyFieldType.DOUBLE, DeviceFamilyFieldUnit.LATITUDE),
+                characteristic("lng", DeviceFamilyFieldType.DOUBLE, DeviceFamilyFieldUnit.LONGITUDE),
+                field("temp", DeviceFamilyFieldType.DOUBLE, null)), "test");
+        assertTrue(r.get(0).getIsDeviceCharacteristic());
+        assertTrue(r.get(3).getIsDeviceCharacteristic());
+        assertFalse(r.get(4).getIsDeviceCharacteristic(), "not a device characteristic by default");
+        assertTrue(r.get(0).clone().getIsDeviceCharacteristic(), "clone keeps the flag");
+        assertDoesNotThrow(() -> deviceFamilyService.validateDataStruct(List.of(
+                characteristic("lat", DeviceFamilyFieldType.DOUBLE, DeviceFamilyFieldUnit.LATITUDE),
+                characteristic("lng", DeviceFamilyFieldType.DOUBLE, DeviceFamilyFieldUnit.LONGITUDE),
+                characteristic("alt", DeviceFamilyFieldType.INTEGER, DeviceFamilyFieldUnit.ALTITUDE),
+                characteristic("acc", DeviceFamilyFieldType.INTEGER, DeviceFamilyFieldUnit.ACCURACY_METER)), "test"));
+        // A position unit without the flag has no constraint
+        assertDoesNotThrow(() -> deviceFamilyService.validateDataStruct(List.of(
+                field("x", DeviceFamilyFieldType.DOUBLE, null)), "test"));
+
+        // Family helper
+        DeviceFamily fam = new DeviceFamily();
+        fam.setDataStruct(new ArrayList<>(r));
+        assertEquals(List.of("vbat", "bat", "lat", "lng"), fam.getDeviceCharacteristicFields().stream().map(DevFamilyField::getName).toList());
+        fam.setDataStruct(null);
+        assertTrue(fam.getDeviceCharacteristicFields().isEmpty());
+
+        // Rejections
+        assertSlug("dev-family-field-char-unit", ITParseException.class, () -> deviceFamilyService.validateDataStruct(List.of(
+                characteristic("b", DeviceFamilyFieldType.DOUBLE, DeviceFamilyFieldUnit.CELSIUS)), "test"));
+        assertSlug("dev-family-field-char-unit", ITParseException.class, () -> deviceFamilyService.validateDataStruct(List.of(
+                characteristic("b", DeviceFamilyFieldType.DOUBLE, DeviceFamilyFieldUnit.HDOP)), "test"));
+        assertSlug("dev-family-field-char-unit", ITParseException.class, () -> deviceFamilyService.validateDataStruct(List.of(
+                characteristic("b", DeviceFamilyFieldType.DOUBLE, null)), "test"));
+        assertSlug("dev-family-field-char-type", ITParseException.class, () -> deviceFamilyService.validateDataStruct(List.of(
+                characteristic("b", DeviceFamilyFieldType.STRING, DeviceFamilyFieldUnit.PERCENT)), "test"));
+        DevFamilyField arr = characteristic("b", DeviceFamilyFieldType.INTEGER, DeviceFamilyFieldUnit.MILLI_VOLT);
+        arr.setIsArray(true);
+        assertSlug("dev-family-field-char-type", ITParseException.class, () -> deviceFamilyService.validateDataStruct(List.of(arr), "test"));
+        DevFamilyField enc = characteristic("b", DeviceFamilyFieldType.INTEGER, DeviceFamilyFieldUnit.MILLI_VOLT);
+        enc.setEncrypted(true);
+        assertSlug("dev-family-field-char-crypt", ITParseException.class, () -> deviceFamilyService.validateDataStruct(List.of(enc), "test"));
+        assertSlug("dev-family-field-char-dup", ITParseException.class, () -> deviceFamilyService.validateDataStruct(List.of(
+                characteristic("a", DeviceFamilyFieldType.INTEGER, DeviceFamilyFieldUnit.MILLI_VOLT),
+                characteristic("b", DeviceFamilyFieldType.DOUBLE, DeviceFamilyFieldUnit.VOLT)), "test"));
+        assertSlug("dev-family-field-char-dup", ITParseException.class, () -> deviceFamilyService.validateDataStruct(List.of(
+                characteristic("a", DeviceFamilyFieldType.DOUBLE, DeviceFamilyFieldUnit.LATITUDE),
+                characteristic("b", DeviceFamilyFieldType.DOUBLE, DeviceFamilyFieldUnit.LATITUDE),
+                characteristic("c", DeviceFamilyFieldType.DOUBLE, DeviceFamilyFieldUnit.LONGITUDE)), "test"));
+        assertSlug("dev-family-field-char-position", ITParseException.class, () -> deviceFamilyService.validateDataStruct(List.of(
+                characteristic("a", DeviceFamilyFieldType.DOUBLE, DeviceFamilyFieldUnit.LATITUDE)), "test"));
+        assertSlug("dev-family-field-char-position", ITParseException.class, () -> deviceFamilyService.validateDataStruct(List.of(
+                characteristic("a", DeviceFamilyFieldType.DOUBLE, DeviceFamilyFieldUnit.ALTITUDE)), "test"));
+
+        // JSON property name
+        DevFamilyField parsed = mapper.readValue("{\"name\":\"x\",\"type\":\"integer\",\"unit\":\"mV\",\"isDeviceCharacteristic\":true}", DevFamilyField.class);
+        assertTrue(parsed.getIsDeviceCharacteristic());
+        assertTrue(mapper.writeValueAsString(parsed).contains("\"isDeviceCharacteristic\":true"));
+        assertFalse(mapper.writeValueAsString(parsed).contains("isBattery"));
+        assertFalse(mapper.readValue("{\"name\":\"x\",\"type\":\"integer\"}", DevFamilyField.class).getIsDeviceCharacteristic());
+    }
+
     @Test
     public void testEncryptionLockedOnUpdate() throws Exception {
         DevFamilyField enc = field("secret", DeviceFamilyFieldType.STRING, null);

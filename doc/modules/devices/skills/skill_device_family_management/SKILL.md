@@ -4,7 +4,7 @@ description: A skill to build the device family management pages (list, search, 
 license: GPL-3.0
 metadata:
   author: "disk91"
-  version: "1.2.0"
+  version: "1.4.0"
 ---
 
 # Device Family Management
@@ -305,10 +305,43 @@ Show an **explanation at the top of the card** (info alert, hidden in read-only 
 | Unit | grouped select (see below) | optional, default `none` |
 | Aggregation | select (see below) | optional, default `none` |
 | Mandatory | toggle | the decoder rejects frames without this field |
+| Device characteristic | toggle (icon given by the characteristic) | the last value of the field is kept in the device; the unit gives the characteristic (battery or position); available only for a non-array `integer` / `double` field with a characteristic unit, not encrypted |
 | Encrypted | toggle (lock icon) | the values are stored encrypted with the device key; editable only on **new rows** (creation mode, or rows added during the edition), disabled for the `boolean` type |
 | Actions | move up, move down, remove | |
 
 At most 200 fields. Prefill a new row with type `double`, unit `none`, aggregation `none`, not encrypted.
+
+#### Device characteristic
+
+A field can be marked as a **device characteristic** (`isDeviceCharacteristic`): each value received for it updates the
+last known value stored in the device. The characteristic is **given by the unit** of the field, there is no other
+choice to make:
+
+| Unit | Characteristic | Icon | Label key |
+|---|---|---|---|
+| `mV`, `V` | battery voltage | `i-lucide-battery-medium` | `dev-family-ui-char-battery-voltage` |
+| `percent` | battery level | `i-lucide-battery-medium` | `dev-family-ui-char-battery-level` |
+| `latitude` | position latitude | `i-lucide-map-pin` | `dev-family-ui-char-latitude` |
+| `longitude` | position longitude | `i-lucide-map-pin` | `dev-family-ui-char-longitude` |
+| `altitude` | position altitude | `i-lucide-mountain` | `dev-family-ui-char-altitude` |
+| `accuracy_meter` | position accuracy | `i-lucide-locate` | `dev-family-ui-char-accuracy` |
+
+- The toggle is enabled only when the row is a single (`isArray` off) `integer` or `double`, with one of the units
+  above, and not encrypted. Otherwise it is disabled with the tooltip `dev-family-ui-field-char-help`. When enabled,
+  the tooltip is the label of the characteristic (e.g. "Battery voltage of the device").
+- When the row changes (type, array, unit, encryption) and no longer meets these conditions, switch the toggle off and
+  show `dev-family-ui-field-char-reset`. A unit change from `mV` to `percent` keeps the toggle but changes the
+  characteristic (apply the uniqueness rule below).
+- At most **one field per characteristic** (one voltage, one level, one latitude...): when the user turns the toggle on,
+  turn off the other row with the same characteristic and show `dev-family-ui-field-char-moved`.
+- **Position**: latitude and longitude go together. When a latitude (or altitude / accuracy) characteristic exists
+  without its longitude (or the reverse), show `dev-family-field-char-position` under the card and block the save.
+- Suggest the flag: when a row with a characteristic unit has a name like `bat*`, `vbat*`, `battery*`, `lat*`, `lon*`,
+  `lng*`, `alt*`, show the toggle highlighted (do not set it automatically).
+- Unlike the encryption, the flag can be changed at any time (creation and edition).
+- Display the characteristic icon next to the name of characteristic fields in read-only mode.
+- Server errors: `dev-family-field-char-type`, `dev-family-field-char-unit`, `dev-family-field-char-crypt`,
+  `dev-family-field-char-dup`, `dev-family-field-char-position`.
 
 #### Field encryption
 
@@ -317,7 +350,7 @@ never exposed by the backend; the front-end only manages the flag). The choice i
 then **final**:
 
 - **New rows** (every row in creation mode, rows added during an edition): the toggle is available when the type is
-  not `boolean`. When the type of an encrypted row is changed to `boolean`, switch the toggle off and show
+  not `boolean` and the row is not a device characteristic. When the type of an encrypted row is changed to `boolean`, switch the toggle off and show
   `dev-family-ui-field-encrypted-reset`.
 - **Rows loaded from the saved family** (edition mode): the toggle is **read-only**, show
   `dev-family-ui-field-encrypted-locked` as tooltip. Removing an encrypted row is still possible.
@@ -443,11 +476,11 @@ Authorization: Bearer {{jwt}}
   "icon": "i-lucide-thermometer",
   "dataStruct": [
     { "name": "temperature", "description": "Ambient temperature", "type": "double", "isArray": false,
-      "unit": "celsius", "isMandatory": true, "aggregation": "avg_min_max", "encrypted": false },
+      "unit": "celsius", "isMandatory": true, "aggregation": "avg_min_max", "encrypted": true, "isDeviceCharacteristic": false },
     { "name": "humidity", "description": "", "type": "double", "isArray": false,
-      "unit": "%RH", "isMandatory": false, "aggregation": "avg_min_max", "encrypted": false },
+      "unit": "%RH", "isMandatory": false, "aggregation": "avg_min_max", "encrypted": false, "isDeviceCharacteristic": false },
     { "name": "battery", "description": "", "type": "integer", "isArray": false,
-      "unit": "percent", "isMandatory": false, "aggregation": "min", "encrypted": true }
+      "unit": "percent", "isMandatory": false, "aggregation": "min", "encrypted": false, "isDeviceCharacteristic": true }
   ],
   "decoder": { "type": "object" },
   "tags": ["indoor", "lorawan"],
@@ -537,7 +570,8 @@ These are the default server limits; the server stays the authority and returns 
 | sharedWith | `shared` scope: 1 to 20 groups, no `user_` group; other scopes: empty |
 | fields | ≤ 200; name required, unique, ≤ 64 characters, `^[A-Za-z0-9_-]+$`; description ≤ 500 characters; type required |
 | aggregation | numeric-only aggregations need `integer` / `double`; arrays need an array-compatible aggregation |
-| encrypted | not on `boolean` fields; chosen when the field is created (with the family or added by an update), unchanged afterward |
+| isDeviceCharacteristic | non-array `integer` / `double`, unit `mV`, `V`, `percent`, `latitude`, `longitude`, `altitude` or `accuracy_meter`, not encrypted; at most one field per characteristic; latitude and longitude together |
+| encrypted | not on `boolean` fields, not on device characteristic fields; chosen when the field is created (with the family or added by an update), unchanged afterward |
 | decoder | `object` |
 
 ## i18n

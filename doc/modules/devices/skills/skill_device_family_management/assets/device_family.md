@@ -33,6 +33,8 @@ export interface DevFamilyField {
     aggregation: DeviceFamilyAggregationValue;
     /** Values stored encrypted with the device key; chosen when the field is created, never on a boolean field */
     encrypted: boolean;
+    /** Device characteristic: its last value is kept in the device, the unit gives the characteristic (battery, position) */
+    isDeviceCharacteristic: boolean;
 }
 
 /** Decoder configuration */
@@ -399,7 +401,19 @@ export function validateFamily(f: DeviceFamilyCreateBody): Record<string, string
         if ((d.description ?? '').length > 500) e['field.' + i + '.description'] = 'dev-family-field-desc-long';
         if (!d.type) e['field.' + i + '.type'] = 'dev-family-field-type-invalid';
         if (d.encrypted && d.type === 'boolean') e['field.' + i + '.encrypted'] = 'dev-family-field-encrypt-type';
+        if (d.isDeviceCharacteristic) {
+            const k = 'field.' + i + '.isDeviceCharacteristic';
+            if (!NUMERIC_TYPES.includes(d.type) || d.isArray) e[k] = 'dev-family-field-char-type';
+            else if (!characteristicOf(d.unit)) e[k] = 'dev-family-field-char-unit';
+            else if (d.encrypted) e[k] = 'dev-family-field-char-crypt';
+            else if (f.dataStruct.some((o, j) => j < i && o.isDeviceCharacteristic && characteristicOf(o.unit) === characteristicOf(d.unit)))
+                e[k] = 'dev-family-field-char-dup';
+        }
     });
+    // A position needs both latitude and longitude
+    const chars = new Set(f.dataStruct.filter(d => d.isDeviceCharacteristic).map(d => characteristicOf(d.unit)));
+    if (!e.dataStruct && POSITION_CHARACTERISTICS.some(c => chars.has(c)) && !(chars.has('latitude') && chars.has('longitude')))
+        e.dataStruct = 'dev-family-field-char-position';
 
     if (f.decoder?.type !== 'object') e.decoder = 'dev-family-decoder-not-impl';
     return e;
@@ -423,7 +437,76 @@ export function newFamilyForm(): DeviceFamilyCreateBody {
 
 /** New data model row */
 export function newField(): DevFamilyField {
-    return { name: '', description: '', type: 'double', isArray: false, unit: 'none', isMandatory: false, aggregation: 'none', encrypted: false };
+    return { name: '', description: '', type: 'double', isArray: false, unit: 'none', isMandatory: false, aggregation: 'none', encrypted: false, isDeviceCharacteristic: false };
+}
+
+/** Device characteristic carried by a field, given by its unit */
+export type DeviceCharacteristic = 'batteryVoltage' | 'batteryLevel' | 'latitude' | 'longitude' | 'altitude' | 'accuracy';
+
+const CHARACTERISTIC_BY_UNIT: Record<string, DeviceCharacteristic> = {
+    'mV': 'batteryVoltage', 'V': 'batteryVoltage', 'percent': 'batteryLevel',
+    'latitude': 'latitude', 'longitude': 'longitude', 'altitude': 'altitude', 'accuracy_meter': 'accuracy',
+};
+
+const POSITION_CHARACTERISTICS: DeviceCharacteristic[] = ['latitude', 'longitude', 'altitude', 'accuracy'];
+
+/** Display of each characteristic: label key (also the toggle tooltip) and icon */
+export const CHARACTERISTIC_DISPLAY: Record<DeviceCharacteristic, { label: string; icon: string }> = {
+    batteryVoltage: { label: 'dev-family-ui-char-battery-voltage', icon: 'i-lucide-battery-medium' },
+    batteryLevel:   { label: 'dev-family-ui-char-battery-level',   icon: 'i-lucide-battery-medium' },
+    latitude:       { label: 'dev-family-ui-char-latitude',        icon: 'i-lucide-map-pin' },
+    longitude:      { label: 'dev-family-ui-char-longitude',       icon: 'i-lucide-map-pin' },
+    altitude:       { label: 'dev-family-ui-char-altitude',        icon: 'i-lucide-mountain' },
+    accuracy:       { label: 'dev-family-ui-char-accuracy',        icon: 'i-lucide-locate' },
+};
+
+/** Characteristic of a unit, null when the unit can't be a device characteristic */
+export function characteristicOf(unit: string): DeviceCharacteristic | null {
+    return CHARACTERISTIC_BY_UNIT[unit] ?? null;
+}
+
+/** The characteristic toggle is available on a single numeric field with a characteristic unit, not encrypted */
+export function canBeCharacteristic(field: DevFamilyField): boolean {
+    return NUMERIC_TYPES.includes(field.type) && !field.isArray && !field.encrypted && characteristicOf(field.unit) !== null;
+}
+
+/** Tooltip of the characteristic toggle */
+export function characteristicTooltip(field: DevFamilyField): string {
+    const c = characteristicOf(field.unit);
+    return canBeCharacteristic(field) && c ? CHARACTERISTIC_DISPLAY[c].label : 'dev-family-ui-field-char-help';
+}
+
+/**
+ * Call after any change of type, array, unit or encryption of a row: removes the flag when the row can no longer be
+ * a characteristic, and applies the uniqueness rule when the unit changed the characteristic
+ */
+export function fixCharacteristic(rows: DevFamilyField[], field: DevFamilyField, notify: (slug: string) => void): void {
+    if (!field.isDeviceCharacteristic) return;
+    if (!canBeCharacteristic(field)) {
+        field.isDeviceCharacteristic = false;
+        notify('dev-family-ui-field-char-reset');
+        return;
+    }
+    setCharacteristic(rows, field, notify);
+}
+
+/** Call when the toggle is turned on: only one field per characteristic in the family */
+export function setCharacteristic(rows: DevFamilyField[], field: DevFamilyField, notify: (slug: string) => void): void {
+    if (!canBeCharacteristic(field)) return;
+    const c = characteristicOf(field.unit);
+    for (const o of rows) {
+        if (o !== field && o.isDeviceCharacteristic && characteristicOf(o.unit) === c) {
+            o.isDeviceCharacteristic = false;
+            notify('dev-family-ui-field-char-moved');
+        }
+    }
+    field.isDeviceCharacteristic = true;
+}
+
+/** Suggest the flag on a row named like a battery or position value (highlight only, never set automatically) */
+export function suggestCharacteristic(field: DevFamilyField): boolean {
+    return !field.isDeviceCharacteristic && canBeCharacteristic(field)
+        && /^(v?bat|battery|lat|lon|lng|alt)/i.test(field.name.trim());
 }
 
 /**
@@ -437,7 +520,7 @@ export type SavedNames = Set<string>;
  * a boolean field. A field already saved keeps its flag: its toggle is read-only.
  */
 export function canEditEncryption(mode: 'create' | 'edit' | 'view', field: DevFamilyField, savedNames: SavedNames): boolean {
-    if (mode === 'view' || field.type === 'boolean') return false;
+    if (mode === 'view' || field.type === 'boolean' || field.isDeviceCharacteristic) return false;
     return !savedNames.has(field.name.trim());
 }
 
@@ -452,6 +535,7 @@ export function fixEncryption(field: DevFamilyField, notify: (slug: string) => v
 /** Tooltip of the encryption toggle */
 export function encryptionTooltip(mode: 'create' | 'edit' | 'view', field: DevFamilyField, savedNames: SavedNames): string {
     if (field.type === 'boolean') return 'dev-family-ui-field-encrypted-bool';
+    if (field.isDeviceCharacteristic) return 'dev-family-ui-field-encrypted-char';
     return canEditEncryption(mode, field, savedNames) ? 'dev-family-ui-field-encrypted-help' : 'dev-family-ui-field-encrypted-locked';
 }
 
@@ -465,7 +549,7 @@ export function restoreSavedEncryption(field: DevFamilyField, saved: DevFamilyFi
 export function formFromFamily(f: DeviceFamily): DeviceFamilyCreateBody {
     return {
         scope: f.scope, sharedWith: [...(f.sharedWith ?? [])], name: f.name, description: f.description ?? '',
-        icon: f.icon ?? '', dataStruct: f.dataStruct.map(d => ({ ...d, encrypted: !!d.encrypted })), decoder: { ...f.decoder },
+        icon: f.icon ?? '', dataStruct: f.dataStruct.map(d => ({ ...d, encrypted: !!d.encrypted, isDeviceCharacteristic: !!d.isDeviceCharacteristic })), decoder: { ...f.decoder },
         tags: [...(f.tags ?? [])],
         hierarchy: { ...f.hierarchy, type: [...(f.hierarchy.type ?? [])] },
     };

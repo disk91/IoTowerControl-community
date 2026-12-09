@@ -42,6 +42,9 @@ In general, a device family is read-only for users who are not its creators.
             "description" : "string", // description of the field, this is a free text description of the field, given by device owner or manager
             "type" : enum("string", "integer", "double", "boolean"), // type of the field, this is the type of the field, given by device owner or manager
             "encrypted" : "boolean",  // is the field encrypted, this is a boolean indicating if the field must be stored encrypted or not. default false.
+            "isDeviceCharacteristic" : "boolean",  // the field is a device characteristic, its last known value is kept in the device.
+                                      // The unit gives the characteristic: battery (mV, V, percent) or position (latitude,
+                                      // longitude, altitude, accuracy_meter). default false.
             "isArray" : "boolean",     // is the field an array, this is a boolean indicating if the field is an array or not, given by device owner or manager
             "unit" : enum(            // unit of the field, this is the unit of the field, given by device owner or manager
                 "none", 
@@ -126,6 +129,29 @@ of a field are always in the same form. The boolean type can't be encrypted, str
 (arrays are encrypted value by value). Aggregations remain possible on encrypted fields: the data are decrypted, aggregated
 and the result is encrypted again.
 
+A field can be marked as a **device characteristic** (`isDeviceCharacteristic: true`): each received value updates the
+last known value stored in the device. The **unit** of the field gives the characteristic:
+
+| Unit | Characteristic | Stored in the device |
+|---|---|---|
+| `mV`, `V` | battery voltage | `batteryLevel` (converted in mV), `batteryUpdateMs` |
+| `percent` | battery level | `batteryPercent` (0 to 100), `batteryUpdateMs` |
+| `latitude`, `longitude` | position | `location.latitude`, `location.longitude`, `location.hexLocation`, `location.locationMs` |
+| `altitude` | position altitude | `location.altitude` |
+| `accuracy_meter` | position accuracy | `location.accuracy` |
+
+Rules:
+- the field is a single numeric value (`integer` or `double`, not an array);
+- its unit is one of the units above (other units, including `hdop`, `pdop`, `vdopt`, `satellites`, are refused);
+- a family has at most one field per characteristic (one voltage, one level, one latitude...);
+- a position needs both the latitude and the longitude fields; altitude and accuracy are optional;
+- it can't be encrypted, as its value is copied in clear in the device;
+- the flag can be set or removed by an update (it does not change how the data are stored).
+
+The device keeps only the latest value: a value older than the last update is ignored. The position is updated only when
+latitude and longitude are received in the same frame, a 0,0 position (no GPS fix) is ignored
+(`Device.updateCharacteristics(family.getDeviceCharacteristicFields(), values, timeMs)`).
+
 ### APIs
 
 #### Device Family Creation
@@ -201,6 +227,9 @@ Error slugs are listed in [i18n.md](./i18n.md), examples in [device-family-test.
 - Hierarchy values and tags are free-form, normalized to lower case (trimmed, spaces collapsed) so the lists stay consistent.
 - Data fields: unique names (`[A-Za-z0-9_-]`), `unit` and `aggregation` default to `none`. `sum`, `avg_min_max`, `min`, `max`,
   `increase`, `counter` require an `integer` / `double` non-array field; arrays accept `none`, `count`, `first`, `last`.
+- Device characteristic: `isDeviceCharacteristic` needs a non-array `integer` / `double` field (`dev-family-field-char-type`),
+  a battery or position unit (`dev-family-field-char-unit`), not encrypted (`dev-family-field-char-crypt`), at most one
+  field per characteristic (`dev-family-field-char-dup`), latitude and longitude together (`dev-family-field-char-position`).
 - Data field encryption: `encrypted` is chosen when the field is created (family creation or field added by an update).
   On update, an existing field keeps its value (`dev-family-field-encrypt-lock`); `boolean` fields can't be encrypted
   (`dev-family-field-encrypt-type`).

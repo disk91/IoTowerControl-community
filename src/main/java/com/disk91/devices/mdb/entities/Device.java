@@ -28,12 +28,15 @@ package com.disk91.devices.mdb.entities;
 
 import com.disk91.common.tools.CloneableObject;
 import com.disk91.common.tools.EncryptionHelper;
+import com.disk91.common.tools.GeolocationTools;
 import com.disk91.common.tools.HexCodingTools;
 import com.disk91.common.tools.Now;
 import com.disk91.common.tools.exceptions.ITNotFoundException;
 import com.disk91.common.tools.exceptions.ITParseException;
 import com.disk91.common.tools.exceptions.ITTooManyException;
 import com.disk91.devices.interfaces.DeviceBatType;
+import com.disk91.devices.interfaces.DeviceCharacteristic;
+import com.disk91.devices.interfaces.DeviceFamilyFieldUnit;
 import com.disk91.devices.interfaces.DeviceState;
 import com.disk91.devices.mdb.entities.sub.*;
 import com.fasterxml.jackson.annotation.JsonIgnore;
@@ -49,7 +52,9 @@ import org.springframework.data.mongodb.core.mapping.Document;
 import java.io.IOException;
 import java.security.SecureRandom;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.List;
+import java.util.Map;
 
 import static com.disk91.devices.interfaces.DeviceBatType.UNKNOWN_BATTERY_TYPE;
 import static com.disk91.devices.interfaces.DeviceState.IDENTIFIED;
@@ -160,6 +165,10 @@ public class Device implements CloneableObject<Device> {
     protected int batteryLowLevel;
     // level of the battery used in the device, in mV
     protected int batteryLevel;
+    // last known battery level in percent, -1 when unknown
+    protected int batteryPercent = -1;
+    // date of the last battery state update (voltage or level) in MS since epoch, 0 when never updated
+    protected long batteryUpdateMs = 0;
 
     // user login of the creator
     protected String creationBy;
@@ -232,6 +241,8 @@ public class Device implements CloneableObject<Device> {
         device.setBatteryCapacity(0);
         device.setBatteryLowLevel(0);
         device.setBatteryLevel(0);
+        device.setBatteryPercent(-1);
+        device.setBatteryUpdateMs(0);
         device.setCreationBy(user);
         device.setCreationOnMs(Now.NowUtcMs());
         device.setUpdatedBy(user);
@@ -257,8 +268,13 @@ public class Device implements CloneableObject<Device> {
         return device;
     }
 
-    // ========================================
-    // Data encryption
+    // ===========================================================================
+    // Data encryption this is applied to device data and
+    // not the device structure. What is in the device structure
+    // is managed by the device encryption flag and uses the common server key
+    // for the encryption.
+    // What is related to the data module uses the device key for encryption when
+    // the field in the device family is marked as encrypted.
 
     @Transient
     public static final int DATA_KEY_SIZE = 16;
@@ -437,6 +453,8 @@ public class Device implements CloneableObject<Device> {
         u.setBatteryCapacity(batteryCapacity);
         u.setBatteryLowLevel(batteryLowLevel);
         u.setBatteryLevel(batteryLevel);
+        u.setBatteryPercent(batteryPercent);
+        u.setBatteryUpdateMs(batteryUpdateMs);
         u.setCreationBy(creationBy);
         u.setCreationOnMs(creationOnMs);
         u.setUpdatedBy(updatedBy);
@@ -465,23 +483,94 @@ public class Device implements CloneableObject<Device> {
 
     // ========================================
 
+    // Highest battery voltage accepted, in mV, above it the value is considered as invalid
+    @Transient
+    public static final int BATTERY_MAX_MV = 100_000;
+
     /**
-     * Update the location and the hexLocation in one single call
-     * @param lat
-     * @param lng
+     * Update the battery state of the device with the value of a family field marked as device characteristic.
+     * Only the latest known value is kept: a value older than the last update is ignored. A voltage is stored in mV,
+     * a level in percent.
+     * @param value - value received for the battery field
+     * @param unit - unit of the field (mV, V or percent)
+     * @param timeMs - date of the value in MS since epoch
+     * @return true when the device has been updated, false when the value is ignored (older, out of range, unit not battery)
      */
-    public void setLatLng(double lat, double lng) {
-        if (location == null) location = new DevLocation();
-        location.setLatitude(lat);
-        location.setLongitude(lng);
-        try {
-            // get the hex corresponding in a resolution of 14 - 3m2
-            H3Core h3 = H3Core.newInstance();
-            location.setHexLocation(h3.latLngToCellAddress(location.getLatitude(), location.getLongitude(),14));
-        } catch (IOException ioException) {
-            log.error("[devices] Unable to create H3Core instance", ioException);
+    public boolean updateBattery(double value, DeviceFamilyFieldUnit unit, long timeMs) {
+        if ( unit == null || Double.isNaN(value) || Double.isInfinite(value) || timeMs <= 0 ) return false;
+        // Keep the latest known value, frames can arrive out of order
+        if ( timeMs < batteryUpdateMs ) return false;
+        switch ( unit ) {
+            case MILLI_VOLT, VOLT -> {
+                double mv = ( unit == DeviceFamilyFieldUnit.VOLT ) ? value * 1000.0 : value;
+                if ( mv < 0 || mv > BATTERY_MAX_MV ) return false;
+                batteryLevel = (int) Math.round(mv);
+            }
+            case PERCENT -> {
+                if ( value < 0 || value > 100 ) return false;
+                batteryPercent = (int) Math.round(value);
+            }
+            default -> {
+                return false;
+            }
         }
+        batteryUpdateMs = timeMs;
+        return true;
     }
+
+    /**
+     * Update the location of the device with the values of the family fields marked as position characteristic.
+     * Only the latest known position is kept: a position older than the current one is ignored. The H3 hex location
+     * is computed again.
+     * @param lat - latitude
+     * @param lng - longitude
+     * @param altitude - altitude in meters, null when not received (previous altitude reset to 0)
+     * @param accuracyM - accuracy in meters, null when not received (reset to 0)
+     * @param timeMs - date of the position in MS since epoch
+     * @param devicesKey - device key from the configuration file, used to encrypt the location when the device is encrypted
+     * @return true when the device has been updated, false when the position is ignored (older, invalid)
+     */
+    public boolean updateLocation(double lat, double lng, Double altitude, Double accuracyM, long timeMs, String devicesKey) {
+        if ( timeMs <= 0 || Double.isNaN(lat) || Double.isNaN(lng) ) return false;
+        if ( lat < -90 || lat > 90 || lng < -180 || lng > 180 ) return false;
+        // A position at 0,0 is the default value of most GPS without fix
+        if ( !GeolocationTools.isAValidCoordinate(lat, lng) ) return false;
+        if ( location == null ) location = new DevLocation();
+        // Keep the latest known position, frames can arrive out of order
+        if ( timeMs < location.getLocationMs() ) return false;
+        location.setAltitude( (altitude != null && Double.isFinite(altitude)) ? altitude : 0 );
+        location.setAccuracy( (accuracyM != null && Double.isFinite(accuracyM) && accuracyM >= 0) ? (int) Math.round(accuracyM) : 0 );
+        if ( !this.isDataEncrypted() || devicesKey == null || devicesKey.isEmpty() ) {
+            location.setLatitude(lat);
+            location.setLongitude(lng);
+            location.setLocationMs(timeMs);
+            try {
+                // get the hex corresponding in a resolution of 14 - 3m2
+                H3Core h3 = H3Core.newInstance();
+                location.setHexLocation(h3.latLngToCellAddress(location.getLatitude(), location.getLongitude(),14));
+            } catch (IOException ioException) {
+                log.error("[devices] Unable to create H3Core instance", ioException);
+            }
+        } else {
+            location.setLatitude(0.0);
+            location.setLongitude(0.0);
+            location.setLocationMs(timeMs);
+            try {
+                // get the hex corresponding in a resolution of 14 - 3m2
+                H3Core h3 = H3Core.newInstance();
+                location.setHexLocation("$" + EncryptionHelper.encrypt(h3.latLngToCellAddress(
+                        location.getLatitude(),
+                        location.getLongitude(), 15),
+                        IV,
+                        devicesKey)
+                );
+            } catch (IOException | ITParseException ioException) {
+                log.error("[devices] Unable to encrypt location", ioException);
+            }
+        }
+        return true;
+    }
+
 
     // ========================================
 
@@ -766,6 +855,22 @@ public class Device implements CloneableObject<Device> {
 
     public void setBatteryLevel(int batteryLevel) {
         this.batteryLevel = batteryLevel;
+    }
+
+    public int getBatteryPercent() {
+        return batteryPercent;
+    }
+
+    public void setBatteryPercent(int batteryPercent) {
+        this.batteryPercent = batteryPercent;
+    }
+
+    public long getBatteryUpdateMs() {
+        return batteryUpdateMs;
+    }
+
+    public void setBatteryUpdateMs(long batteryUpdateMs) {
+        this.batteryUpdateMs = batteryUpdateMs;
     }
 
     public String getCreationBy() {

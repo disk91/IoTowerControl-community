@@ -65,7 +65,7 @@ import java.util.List;
  *     user group visible (group hierarchy), god admin sees all
  *  6b. Group default family: public, owned personal and visible shared families accepted, foreign personal,
  *     not visible shared, invalid or unknown ids rejected, on group update and creation
- *  7. Update: owner update, version kept, field encryption chosen when the field is created and locked afterward (boolean refused), foreign update refused, god admin update allowed
+ *  7. Update: owner update, version kept, field encryption chosen when the field is created and locked afterward (boolean refused), device characteristic fields (battery, position), foreign update refused, god admin update allowed
  *  8. Search and hierarchy navigation: vendor / type / model / version, tags, name, accessible tag list
  *  9. Deletion: foreign refused, owner accepted, not found afterward
  */
@@ -700,6 +700,59 @@ public class DevicesTestsService {
             commonTestsService.success("[devices] Encrypted family removed");
         } catch (Exception x) {
             throw new ITParseException("[devices] encrypted family deletion failed " + x.getMessage());
+        }
+
+        // Device characteristics: the unit gives the characteristic (battery, position), numeric, not encrypted
+        expectFailure("Device characteristic with a non characteristic unit", ITParseException.class, "dev-family-field-char-unit", () -> {
+            DeviceFamilyCreateBody b = validBody("ITC Test Characteristic Unit", DeviceFamilyScope.PERSONAL);
+            b.getDataStruct().getFirst().setIsDeviceCharacteristic(true);
+            deviceFamilyService.createFamily(login, false, false, b, req);
+        });
+        expectFailure("Two battery voltage characteristics", ITParseException.class, "dev-family-field-char-dup", () -> {
+            DeviceFamilyCreateBody b = validBody("ITC Test Characteristic Dup", DeviceFamilyScope.PERSONAL);
+            DevFamilyField v1 = field("vbat1", DeviceFamilyFieldType.INTEGER, DeviceFamilyFieldUnit.MILLI_VOLT, null);
+            v1.setIsDeviceCharacteristic(true);
+            DevFamilyField v2 = field("vbat2", DeviceFamilyFieldType.DOUBLE, DeviceFamilyFieldUnit.VOLT, null);
+            v2.setIsDeviceCharacteristic(true);
+            b.getDataStruct().add(v1);
+            b.getDataStruct().add(v2);
+            deviceFamilyService.createFamily(login, false, false, b, req);
+        });
+        expectFailure("Latitude without longitude characteristic", ITParseException.class, "dev-family-field-char-position", () -> {
+            DeviceFamilyCreateBody b = validBody("ITC Test Characteristic Position", DeviceFamilyScope.PERSONAL);
+            DevFamilyField lat = field("lat", DeviceFamilyFieldType.DOUBLE, DeviceFamilyFieldUnit.LATITUDE, null);
+            lat.setIsDeviceCharacteristic(true);
+            b.getDataStruct().add(lat);
+            deviceFamilyService.createFamily(login, false, false, b, req);
+        });
+        try {
+            DeviceFamilyCreateBody b = validBody("ITC Test Characteristic", DeviceFamilyScope.PERSONAL);
+            DevFamilyField vbat = field("vbat", DeviceFamilyFieldType.INTEGER, DeviceFamilyFieldUnit.MILLI_VOLT, DeviceFamilyAggregation.MIN);
+            vbat.setIsDeviceCharacteristic(true);
+            b.getDataStruct().add(vbat);
+            DeviceFamilyResponseItf r = deviceFamilyService.createFamily(login, false, false, b, req);
+            check(r.getDataStruct().stream().filter(DevFamilyField::getIsDeviceCharacteristic).map(DevFamilyField::getName).toList().equals(List.of("vbat")),
+                    "Battery voltage characteristic created");
+
+            // Position fields can be added later, the characteristic flag of a field can be changed
+            DeviceFamilyUpdateBody u = new DeviceFamilyUpdateBody();
+            ArrayList<DevFamilyField> ds = new ArrayList<>(r.getDataStruct());
+            DevFamilyField lat = field("lat", DeviceFamilyFieldType.DOUBLE, DeviceFamilyFieldUnit.LATITUDE, DeviceFamilyAggregation.LAST);
+            lat.setIsDeviceCharacteristic(true);
+            DevFamilyField lng = field("lng", DeviceFamilyFieldType.DOUBLE, DeviceFamilyFieldUnit.LONGITUDE, DeviceFamilyAggregation.LAST);
+            lng.setIsDeviceCharacteristic(true);
+            ds.add(lat);
+            ds.add(lng);
+            u.setDataStruct(ds);
+            r = deviceFamilyService.updateFamily(login, false, false, r.getId(), u, req);
+            check(r.getDataStruct().stream().filter(DevFamilyField::getIsDeviceCharacteristic).count() == 3, "Position characteristics added on update");
+
+            deviceFamilyService.deleteFamily(login, false, r.getId(), req);
+            commonTestsService.success("[devices] Characteristic family removed");
+        } catch (ITParseException x) {
+            throw x;
+        } catch (Exception x) {
+            throw new ITParseException("[devices] characteristic family failed " + x.getMessage());
         }
         expectFailure("Owner adds a foreign group", ITRightException.class, "dev-family-group-forbidden", () -> {
             DeviceFamilyUpdateBody u = new DeviceFamilyUpdateBody();

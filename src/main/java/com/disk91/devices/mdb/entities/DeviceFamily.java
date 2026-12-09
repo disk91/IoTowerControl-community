@@ -24,6 +24,7 @@ import com.disk91.devices.interfaces.DeviceFamilyScope;
 import com.disk91.devices.mdb.entities.sub.DevFamilyDecoder;
 import com.disk91.devices.mdb.entities.sub.DevFamilyField;
 import com.disk91.devices.mdb.entities.sub.DevFamilyHierarchy;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import org.springframework.data.annotation.Id;
 import org.springframework.data.annotation.Transient;
 import org.springframework.data.annotation.Version;
@@ -32,6 +33,7 @@ import org.springframework.data.mongodb.core.index.CompoundIndexes;
 import org.springframework.data.mongodb.core.mapping.Document;
 
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Collection;
 
 /**
@@ -128,6 +130,16 @@ public class DeviceFamily implements CloneableObject<DeviceFamily> {
     }
 
     // ========================================
+
+    /**
+     * Get the fields of the data structure marked as device characteristic (battery, position)
+     * @return the device characteristic fields, empty list when the family has none
+     */
+    @JsonIgnore
+    public List<DevFamilyField> getDeviceCharacteristicFields() {
+        if ( dataStruct == null ) return List.of();
+        return dataStruct.stream().filter(f -> f != null && f.getIsDeviceCharacteristic()).toList();
+    }
 
     /**
      * Return true when the given login is the owner of this family

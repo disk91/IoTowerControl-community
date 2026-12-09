@@ -87,6 +87,16 @@ public class DevFamilyField implements CloneableObject<DevFamilyField> {
     )
     protected boolean encrypted = false;
 
+    @Schema(
+            description = "Device characteristic: when true, the last known value of the field is kept in the device. " +
+                    "The characteristic is given by the unit: mV / V (battery voltage), percent (battery level), " +
+                    "latitude, longitude, altitude, accuracy_meter (device position). Requires a non-array integer or " +
+                    "double field, not encrypted. At most one field per characteristic, latitude and longitude go together.",
+            example = "false",
+            requiredMode = Schema.RequiredMode.NOT_REQUIRED
+    )
+    protected boolean isDeviceCharacteristic = false;
+
     // === CLONE ===
 
     /**
@@ -103,6 +113,7 @@ public class DevFamilyField implements CloneableObject<DevFamilyField> {
         f.setIsMandatory(isMandatory);
         f.setAggregation(aggregation);
         f.setEncrypted(encrypted);
+        f.setIsDeviceCharacteristic(isDeviceCharacteristic);
         return f;
     }
 
@@ -170,5 +181,13 @@ public class DevFamilyField implements CloneableObject<DevFamilyField> {
 
     public void setEncrypted(boolean encrypted) {
         this.encrypted = encrypted;
+    }
+
+    public boolean getIsDeviceCharacteristic() {
+        return isDeviceCharacteristic;
+    }
+
+    public void setIsDeviceCharacteristic(boolean isDeviceCharacteristic) {
+        this.isDeviceCharacteristic = isDeviceCharacteristic;
     }
 }
