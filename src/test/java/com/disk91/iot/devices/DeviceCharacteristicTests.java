@@ -24,6 +24,8 @@ import com.disk91.devices.interfaces.DeviceFamilyFieldUnit;
 import com.disk91.devices.mdb.entities.sub.DeviceHistoryReason;
 import com.disk91.devices.mdb.entities.Device;
 import com.disk91.devices.mdb.entities.DeviceHistory;
+import com.disk91.common.tools.exceptions.ITParseException;
+import com.disk91.devices.mdb.entities.sub.DevLocation;
 import com.uber.h3core.H3Core;
 import org.junit.jupiter.api.Test;
 
@@ -158,25 +160,62 @@ public class DeviceCharacteristicTests {
         d.setDataEncrypted(true);
         assertTrue(d.updateLocation(45.75, 4.85, 170.4, 12.6, 1000, SERVER_KEY));
 
-        // Coordinates are not stored, the hex location is encrypted with the server key
+        // Coordinates are not stored, the hex location is encrypted with the device key (server key xor device key)
         assertEquals(0.0, d.getLocation().getLatitude());
         assertEquals(0.0, d.getLocation().getLongitude());
         assertEquals(1000, d.getLocation().getLocationMs());
+        assertEquals(170.4, d.getLocation().getAltitude());
+        assertEquals(13, d.getLocation().getAccuracy());
         String hex = d.getLocation().getHexLocation();
-        assertTrue(hex.startsWith("$"), "encrypted marker");
-        String expected = H3Core.newInstance().latLngToCellAddress(45.75, 4.85, 15);
-        assertNotEquals("$" + expected, hex);
-        assertEquals(expected, EncryptionHelper.decrypt(hex.substring(1), deviceIv(), SERVER_KEY),
-                "hex location of the received position (resolution 15)");
-        assertNotEquals(expected, EncryptionHelper.decrypt(hex.substring(1), deviceIv(), "00112233445566778899aabbccddeeff"),
-                "another key can't read the position");
+        assertTrue(hex.startsWith(Device.ENCRYPTED_LOCATION_PREFIX), "encrypted marker");
+        String expected = H3Core.newInstance().latLngToCellAddress(45.75, 4.85, Device.LOCATION_H3_ENCRYPTED_RESOLUTION);
+        assertEquals(expected, d.decryptString(hex.substring(1), SERVER_KEY), "cell of the received position, device key");
+        assertNotEquals(expected, EncryptionHelper.decrypt(hex.substring(1), deviceIv(), SERVER_KEY),
+                "the server key alone can't read the position");
 
         // The latest position still wins, older one ignored
         assertFalse(d.updateLocation(10, 10, null, null, 500, SERVER_KEY));
         assertEquals(hex, d.getLocation().getHexLocation());
         assertTrue(d.updateLocation(48.85, 2.35, null, null, 2000, SERVER_KEY));
-        assertEquals(H3Core.newInstance().latLngToCellAddress(48.85, 2.35, 15),
-                EncryptionHelper.decrypt(d.getLocation().getHexLocation().substring(1), deviceIv(), SERVER_KEY));
+        assertEquals(H3Core.newInstance().latLngToCellAddress(48.85, 2.35, Device.LOCATION_H3_ENCRYPTED_RESOLUTION),
+                d.decryptString(d.getLocation().getHexLocation().substring(1), SERVER_KEY));
+    }
+
+    @Test
+    public void testEncryptedLocationDeviceIsolation() throws Exception {
+        // Same position on two devices: different encrypted values, each one readable only with its device key
+        Device a = Device.newDevice("test");
+        Device b = Device.newDevice("test");
+        a.setDataEncrypted(true);
+        b.setDataEncrypted(true);
+        assertTrue(a.updateLocation(45.75, 4.85, null, null, 1000, SERVER_KEY));
+        assertTrue(b.updateLocation(45.75, 4.85, null, null, 1000, SERVER_KEY));
+        assertNotEquals(a.getLocation().getHexLocation(), b.getLocation().getHexLocation());
+        b.setLocation(a.getLocation().clone());
+        assertThrows(ITParseException.class, () -> b.getLocation(SERVER_KEY), "another device key can't read the position");
+    }
+
+    @Test
+    public void testEncryptedLocationKeyHandling() throws Exception {
+        // Device without key: not created, the position is stored in clear
+        Device d = Device.newDevice("test");
+        d.setDataEncryptionKey(null);
+        d.setDataEncrypted(true);
+        assertTrue(d.updateLocation(45.75, 4.85, null, null, 1000, SERVER_KEY));
+        assertFalse(d.hasDataEncryptionKey(), "device key not created");
+        assertEquals(45.75, d.getLocation().getLatitude());
+        assertEquals(4.85, d.getLocation().getLongitude());
+        assertEquals(H3Core.newInstance().latLngToCellAddress(45.75, 4.85, Device.LOCATION_H3_RESOLUTION), d.getLocation().getHexLocation());
+        assertEquals(45.75, d.getLocation(SERVER_KEY).getLatitude(), "readable without device key");
+
+        // Invalid server key: nothing changed, never a "$null" location
+        Device e = Device.newDevice("test");
+        e.setDataEncrypted(true);
+        assertTrue(e.updateLocation(46, 5, null, null, 1000, null));
+        assertFalse(e.updateLocation(45.75, 4.85, 10.0, 5.0, 2000, "not-a-key"));
+        assertEquals(46, e.getLocation().getLatitude());
+        assertEquals(1000, e.getLocation().getLocationMs());
+        assertFalse(e.getLocation().getHexLocation().startsWith("$"));
     }
 
     @Test
@@ -190,5 +229,70 @@ public class DeviceCharacteristicTests {
         assertTrue(d.updateLocation(45.76, 4.86, null, null, 2000, ""));
         assertEquals(45.76, d.getLocation().getLatitude());
         assertEquals(H3Core.newInstance().latLngToCellAddress(45.76, 4.86, 14), d.getLocation().getHexLocation());
+    }
+
+    // ==========================================================================
+    // getLocation(devicesKey)
+
+    @Test
+    public void testGetLocationClear() throws Exception {
+        Device d = Device.newDevice("test");
+        assertTrue(d.updateLocation(45.75, 4.85, 170.4, 12.6, 1000, SERVER_KEY));
+        DevLocation l = d.getLocation(SERVER_KEY);
+        assertEquals(45.75, l.getLatitude());
+        assertEquals(4.85, l.getLongitude());
+        assertEquals(170.4, l.getAltitude());
+        assertEquals(13, l.getAccuracy());
+        assertEquals(1000, l.getLocationMs());
+        assertEquals(d.getLocation().getHexLocation(), l.getHexLocation());
+        assertNotNull(l.getFloor());
+        assertNotNull(l.getReferential());
+        // Clear location readable without key, the device is not modified through the copy
+        assertEquals(45.75, d.getLocation(null).getLatitude());
+        l.setLatitude(1);
+        assertEquals(45.75, d.getLocation().getLatitude());
+    }
+
+    @Test
+    public void testGetLocationEncrypted() throws Exception {
+        Device d = Device.newDevice("test");
+        d.setDataEncrypted(true);
+        assertTrue(d.updateLocation(45.75, 4.85, 170.4, 12.6, 1000, SERVER_KEY));
+        String stored = d.getLocation().getHexLocation();
+
+        DevLocation l = d.getLocation(SERVER_KEY);
+        // Center of the resolution 15 cell: less than 1m from the received position
+        assertEquals(45.75, l.getLatitude(), 0.00001);
+        assertEquals(4.85, l.getLongitude(), 0.00001);
+        assertEquals(H3Core.newInstance().latLngToCellAddress(l.getLatitude(), l.getLongitude(), Device.LOCATION_H3_RESOLUTION), l.getHexLocation(),
+                "clear hex location of the decrypted position at the standard resolution");
+        assertFalse(l.getHexLocation().startsWith("$"));
+        assertEquals(170.4, l.getAltitude());
+        assertEquals(13, l.getAccuracy());
+        assertEquals(1000, l.getLocationMs());
+        assertNotNull(l.getFloor());
+        assertNotNull(l.getReferential());
+        // Device still encrypted
+        assertEquals(stored, d.getLocation().getHexLocation());
+        assertEquals(0.0, d.getLocation().getLatitude());
+
+        assertThrows(ITParseException.class, () -> d.getLocation(null));
+        assertThrows(ITParseException.class, () -> d.getLocation("00112233445566778899aabbccddeeff"), "wrong server key");
+        Device noKey = d.clone();
+        noKey.setDataEncryptionKey(null);
+        assertThrows(ITParseException.class, () -> noKey.getLocation(SERVER_KEY), "device key lost");
+    }
+
+    @Test
+    public void testGetLocationEmpty() throws Exception {
+        Device d = Device.newDevice("test");
+        d.setLocation(null);
+        DevLocation l = d.getLocation(SERVER_KEY);
+        assertNotNull(l);
+        assertEquals(0, l.getLocationMs());
+        assertTrue(l.getHexLocation() == null || l.getHexLocation().isEmpty(), "no hex location without position");
+        assertEquals("", l.getFloor());
+        assertEquals("", l.getReferential());
+        assertNull(d.getLocation(), "device not modified");
     }
 }

@@ -84,6 +84,7 @@ The device data structure is defined as follows:
     "floor" : "string",             // device floor when applicable
     "accuracyM" :  "number",        // location accuracy in meters
     "hexLocation" : "string"        // hex location, this is the hex representation of the location (uber h3)
+                                    // when the device data are encrypted: "$" + encrypted cell, latitude / longitude at 0
   },
   
   "dataEncrypted": "boolean",     // device data is encrypted flag, this is the flag used to identify if the device data is encrypted
@@ -133,3 +134,18 @@ value for a given device. Leading / trailing spaces of a string are not preserve
 
 Devices created before this feature have no key: their data are considered not encrypted, the key is created
 (`createKey()` then save) when the device needs it. The server key must never change once data are encrypted.
+
+### Location encryption
+
+When the device data are encrypted (`dataEncrypted`) and the devices key is configured
+(`devices.data.encryption.key`), `Device.updateLocation(lat, lng, altitude, accuracy, timeMs, devicesKey)` does not
+store the coordinates (latitude / longitude at 0): the H3 cell of the position at resolution 15 (about 1 m²) is encrypted
+with the device key (devices key xor key of the device) and stored in `hexLocation`, prefixed by `$`. When the device
+key has not been created yet, the position is stored in clear (the key is not created by the location update). A same position gives a different value on each device. Altitude, accuracy and date stay in clear. When the
+encryption fails (invalid key), the location is not changed.
+
+`Device.getLocation(devicesKey)` returns a copy of the location with every field set: for an encrypted location, the
+latitude / longitude are the center of the decrypted cell (less than 1 m from the received position) and `hexLocation`
+is the clear cell of this position at resolution 14. It throws `dev-decryption-failed` when the location can't be
+decrypted (wrong devices key, key of another device) and `dev-encryption-key-not-set` when the device key is missing.
+

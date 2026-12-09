@@ -41,6 +41,7 @@ import com.disk91.devices.interfaces.DeviceState;
 import com.disk91.devices.mdb.entities.sub.*;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.uber.h3core.H3Core;
+import com.uber.h3core.util.LatLng;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.annotation.Id;
@@ -518,59 +519,105 @@ public class Device implements CloneableObject<Device> {
         return true;
     }
 
+    // H3 resolution of the clear hex location (about 3m2) and of the encrypted one (about 1m2)
+    @Transient
+    public static final int LOCATION_H3_RESOLUTION = 14;
+    @Transient
+    public static final int LOCATION_H3_ENCRYPTED_RESOLUTION = 15;
+    // Prefix of an encrypted hex location
+    @Transient
+    public static final String ENCRYPTED_LOCATION_PREFIX = "$";
+
     /**
      * Update the location of the device with the values of the family fields marked as position characteristic.
      * Only the latest known position is kept: a position older than the current one is ignored. The H3 hex location
      * is computed again.
+     * When the device data are encrypted and a devices key is given, the coordinates are not stored (0,0): the H3 cell
+     * (resolution 15) of the position is encrypted with the device key (devices key xor key of the device) and stored
+     * in the hex location, prefixed by '$'. When the device key has not been created yet, the position is stored in clear.
+     * Use getLocation(devicesKey) to read the position.
      * @param lat - latitude
      * @param lng - longitude
      * @param altitude - altitude in meters, null when not received (previous altitude reset to 0)
      * @param accuracyM - accuracy in meters, null when not received (reset to 0)
      * @param timeMs - date of the position in MS since epoch
-     * @param devicesKey - device key from the configuration file, used to encrypt the location when the device is encrypted
-     * @return true when the device has been updated, false when the position is ignored (older, invalid)
+     * @param devicesKey - devices data encryption key from the configuration file (devices.data.encryption.key)
+     * @return true when the device has been updated, false when the position is ignored (older, invalid) or can't be encrypted
      */
     public boolean updateLocation(double lat, double lng, Double altitude, Double accuracyM, long timeMs, String devicesKey) {
         if ( timeMs <= 0 || Double.isNaN(lat) || Double.isNaN(lng) ) return false;
         if ( lat < -90 || lat > 90 || lng < -180 || lng > 180 ) return false;
         // A position at 0,0 is the default value of most GPS without fix
         if ( !GeolocationTools.isAValidCoordinate(lat, lng) ) return false;
-        if ( location == null ) location = new DevLocation();
         // Keep the latest known position, frames can arrive out of order
-        if ( timeMs < location.getLocationMs() ) return false;
+        if ( location != null && timeMs < location.getLocationMs() ) return false;
+
+        // Without a device key (not created yet), the position is stored in clear
+        boolean encrypt = this.isDataEncrypted() && hasDataEncryptionKey() && devicesKey != null && !devicesKey.isEmpty();
+        String hex = "";
+        try {
+            H3Core h3 = H3Core.newInstance();
+            if ( encrypt ) {
+                // Compute everything before changing the device, an encryption failure leaves the location unchanged
+                hex = ENCRYPTED_LOCATION_PREFIX + encrypt(h3.latLngToCellAddress(lat, lng, LOCATION_H3_ENCRYPTED_RESOLUTION), devicesKey);
+            } else {
+                hex = h3.latLngToCellAddress(lat, lng, LOCATION_H3_RESOLUTION);
+            }
+        } catch (IOException ioException) {
+            log.error("[devices] Unable to create H3Core instance", ioException);
+            // The encrypted position can't be stored without its cell, the clear one is stored without hex location
+            if ( encrypt ) return false;
+        } catch (ITParseException x) {
+            log.error("[devices] Unable to encrypt the location of device {}: {}", id, x.getMessage());
+            return false;
+        }
+
+        if ( location == null ) location = new DevLocation();
+        location.setLatitude( encrypt ? 0.0 : lat );
+        location.setLongitude( encrypt ? 0.0 : lng );
+        location.setHexLocation(hex);
         location.setAltitude( (altitude != null && Double.isFinite(altitude)) ? altitude : 0 );
         location.setAccuracy( (accuracyM != null && Double.isFinite(accuracyM) && accuracyM >= 0) ? (int) Math.round(accuracyM) : 0 );
-        if ( !this.isDataEncrypted() || devicesKey == null || devicesKey.isEmpty() ) {
-            location.setLatitude(lat);
-            location.setLongitude(lng);
-            location.setLocationMs(timeMs);
-            try {
-                // get the hex corresponding in a resolution of 14 - 3m2
-                H3Core h3 = H3Core.newInstance();
-                location.setHexLocation(h3.latLngToCellAddress(location.getLatitude(), location.getLongitude(),14));
-            } catch (IOException ioException) {
-                log.error("[devices] Unable to create H3Core instance", ioException);
-            }
-        } else {
-            location.setLatitude(0.0);
-            location.setLongitude(0.0);
-            location.setLocationMs(timeMs);
-            try {
-                // get the hex corresponding in a resolution of 14 - 3m2
-                H3Core h3 = H3Core.newInstance();
-                location.setHexLocation("$" + EncryptionHelper.encrypt(h3.latLngToCellAddress(
-                        location.getLatitude(),
-                        location.getLongitude(), 15),
-                        IV,
-                        devicesKey)
-                );
-            } catch (IOException | ITParseException ioException) {
-                log.error("[devices] Unable to encrypt location", ioException);
-            }
-        }
+        location.setLocationMs(timeMs);
         return true;
     }
 
+    /**
+     * Get the location of the device with all the fields completed. When the location is encrypted, the position is
+     * decrypted: latitude / longitude are the center of the encrypted H3 cell (resolution 15, about 0.5m from the
+     * received position) and the hex location is the clear cell of this position at resolution 14, like a clear location.
+     * The device location is not modified, a copy is returned.
+     * @param devicesKey - devices data encryption key from the configuration file (devices.data.encryption.key),
+     *                     only used when the location is encrypted
+     * @return a copy of the location, clear; an empty location (0,0, date 0) when the device has none
+     * @throws ITParseException - when the location is encrypted and can't be decrypted (missing or wrong key)
+     */
+    public DevLocation getLocation(String devicesKey) throws ITParseException {
+        DevLocation r = ( location != null ) ? location.clone() : new DevLocation();
+        if ( r.getReferential() == null ) r.setReferential("");
+        if ( r.getFloor() == null ) r.setFloor("");
+        // The hex getter computes the clear hex when missing, null when there is no valid position
+        String hex = r.getHexLocation();
+        if ( hex == null || !hex.startsWith(ENCRYPTED_LOCATION_PREFIX) ) return r;
+
+        String cell = decryptString(hex.substring(ENCRYPTED_LOCATION_PREFIX.length()), devicesKey);
+        try {
+            H3Core h3 = H3Core.newInstance();
+            // A wrong key produces a random string, not a valid cell
+            if ( !h3.isValidCell(cell) ) throw new ITParseException("dev-decryption-failed");
+            LatLng center = h3.cellToLatLng(cell);
+            r.setLatitude(center.lat);
+            r.setLongitude(center.lng);
+            // H3 children are not fully contained in their parent: compute the clear cell from the position
+            r.setHexLocation(h3.latLngToCellAddress(center.lat, center.lng, LOCATION_H3_RESOLUTION));
+        } catch (IOException ioException) {
+            log.error("[devices] Unable to create H3Core instance", ioException);
+            throw new ITParseException("dev-decryption-failed");
+        } catch (IllegalArgumentException x) {
+            throw new ITParseException("dev-decryption-failed");
+        }
+        return r;
+    }
 
     // ========================================
 
