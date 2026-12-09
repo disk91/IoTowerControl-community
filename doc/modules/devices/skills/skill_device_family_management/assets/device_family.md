@@ -510,6 +510,19 @@ export function newFamilyForm(): DeviceFamilyCreateBody {
     };
 }
 
+/**
+ * Device defaults are applied only when a device is created: in edition mode, show 'dev-family-ui-defaults-changed'
+ * when one of them differs from the loaded family (existing devices keep their values).
+ */
+export function deviceDefaultsChanged(loaded: DeviceFamily, f: DeviceFamilyCreateBody): boolean {
+    return loaded.batteryType !== f.batteryType
+        || loaded.batteryCapacity !== f.batteryCapacity
+        || loaded.batteryLowLevel !== f.batteryLowLevel
+        || !!loaded.dynamicLocation !== f.dynamicLocation
+        || !!loaded.dataEncrypted !== f.dataEncrypted
+        || JSON.stringify(loaded.attributes ?? []) !== JSON.stringify(f.attributes);
+}
+
 /** True when the data model holds a position device characteristic (latitude or longitude) */
 export function hasPositionCharacteristic(f: DeviceFamilyCreateBody): boolean {
     return f.dataStruct.some(d => d.isDeviceCharacteristic && (d.unit === 'latitude' || d.unit === 'longitude'));

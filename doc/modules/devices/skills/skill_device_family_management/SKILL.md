@@ -4,7 +4,7 @@ description: A skill to build the device family management pages (list, search, 
 license: GPL-3.0
 metadata:
   author: "disk91"
-  version: "1.5.0"
+  version: "1.5.1"
 ---
 
 # Device Family Management
@@ -407,8 +407,15 @@ then **final**:
 
 ### Card 6: device defaults
 
-Values copied into each device when it gets this family (device auto-creation with the group default family). Changing
-them later does not modify the devices already assigned: say it in an info alert at the top of the card.
+Values copied into each device **only when the device is created** with this family (device auto-creation with the
+group default family). They are not synchronized afterward: changing them in the family does not modify the existing
+devices, and any later change for a device must be made **on the device itself**, not in the device family.
+
+The front-end must make this explicit:
+- an info alert at the top of the card, always visible (also in read-only mode): `dev-family-ui-defaults-info`;
+- in edition mode, when one of these values is changed, a warning under the card before saving:
+  `dev-family-ui-defaults-changed` (the change only applies to the devices created from now on);
+- the hint of each input repeats it in short form when relevant (attributes: `dev-family-ui-attr-help`).
 
 | Input | Type | Rules |
 |---|---|---|
@@ -647,7 +654,8 @@ Before reporting the feature as done, check with a user having `ROLE_DEVICE_ADMI
   icon picked in the grid, a standard sensor type picked in the user's language, a few data model fields;
 - after save the URL holds the id and the form shows the normalized values; edit and save again;
 - `shared` scope with a group (group admin), `public` only for a god admin;
-- device defaults: battery type, capacity, low level saved and reloaded; flagging a latitude / longitude device
+- device defaults: the "applied at device creation only" alert is visible, and the warning appears in edition when a
+  default is changed; battery type, capacity, low level saved and reloaded; flagging a latitude / longitude device
   characteristic switches **Dynamic location** on and locks it; attributes added, edited and removed;
 - a family of another user opens read-only; delete asks for a confirmation; a family in use can't be deleted;
 - the pages are fully translated in every locale (no raw key displayed, including the reused components).
