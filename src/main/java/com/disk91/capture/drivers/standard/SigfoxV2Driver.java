@@ -47,6 +47,7 @@ import com.disk91.common.tools.computeLocation.Location;
 import com.disk91.common.tools.exceptions.*;
 import com.disk91.devices.interfaces.DeviceState;
 import com.disk91.devices.mdb.entities.Device;
+import com.disk91.devices.services.DeviceFamilyCache;
 import com.disk91.devices.mdb.entities.sub.DevAttribute;
 import com.disk91.devices.mdb.entities.sub.DevGroupAssociated;
 import com.disk91.devices.mdb.entities.sub.DevHardwareId;
@@ -100,6 +101,9 @@ public class SigfoxV2Driver extends AbstractProtocol {
 
     @Autowired
     protected GroupsServices groupsServices;
+
+    @Autowired
+    protected DeviceFamilyCache deviceFamilyCache;
 
     @Autowired
     protected CaptureIdsService captureIdsService;
@@ -201,7 +205,12 @@ public class SigfoxV2Driver extends AbstractProtocol {
                         try {
                             Group g = groupsServices.getGroupByShortId(group);
                             if (g.getDefaultFamily() != null && !g.getDefaultFamily().isEmpty()) {
-                                dev.setFamilyId(g.getDefaultFamily());
+                                // Assign the family and copy its device defaults (battery, location, encryption, attributes)
+                                try {
+                                    dev.applyFamily(deviceFamilyCache.getFamily(g.getDefaultFamily()));
+                                } catch (ITNotFoundException fx) {
+                                    log.warn("[capture] Default device family {} of group {} not found, device created without family", g.getDefaultFamily(), group);
+                                }
                             }
                         } catch (ITNotFoundException e) {
                             // No group found but default group set... let's assume no data to enrich

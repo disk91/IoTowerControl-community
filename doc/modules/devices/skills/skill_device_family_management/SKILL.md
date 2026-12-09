@@ -4,7 +4,7 @@ description: A skill to build the device family management pages (list, search, 
 license: GPL-3.0
 metadata:
   author: "disk91"
-  version: "1.4.0"
+  version: "1.5.0"
 ---
 
 # Device Family Management
@@ -183,7 +183,7 @@ caps it, 200 by default).
 
 **Routes**: e.g. `{base}/devices/families/new` (creation) and `{base}/devices/families/{id}` (edition or presentation).
 
-- Creation: empty form, scope `personal`, decoder `object`, no field.
+- Creation: empty form, scope `personal`, decoder `object`, no field, battery type `UNKNOWN_BATTERY_TYPE`, no attribute.
 - Edition / presentation: load with `GET /devices/1.0/family/{id}`. When the response `editable` is `false`,
   render the same layout **read-only** (inputs disabled, no Save button, no add / remove / reorder controls) with a
   notice at the top ("you can't edit this family"). Every reusable component of the form (icon picker, badge
@@ -405,6 +405,33 @@ then **final**:
 - Select with `object`, `javascript`, `yaml_std`. Only **`object`** is implemented today (the data is already decoded
   in the device frame): show the others disabled with a "coming soon" label. Default `object`.
 
+### Card 6: device defaults
+
+Values copied into each device when it gets this family (device auto-creation with the group default family). Changing
+them later does not modify the devices already assigned: say it in an info alert at the top of the card.
+
+| Input | Type | Rules |
+|---|---|---|
+| Battery type | select | values of `BATTERY_TYPES` (assets), labels from `BATTERY_TYPE_LABELS`, default `UNKNOWN_BATTERY_TYPE` |
+| Battery capacity | number, suffix **mAh** | integer 0 to 10000000, 0 = unknown (hint `dev-family-ui-bat-capacity-help`) |
+| Battery low level | number, suffix **mV** | integer 0 to 100000, 0 = default of the battery type (hint `dev-family-ui-bat-low-help`) |
+| Dynamic location | toggle | the device location follows the received positions, see below |
+| Data encrypted | toggle | the device data are encrypted |
+| Attributes | editable list | optional, see below |
+
+**Dynamic location is set by the front-end, not by the backend**: as soon as the data model (card 4) contains a
+position device characteristic (a field flagged `isDeviceCharacteristic` with the unit `latitude` or `longitude`),
+set `dynamicLocation` to `true` and make the toggle read-only with the tooltip `dev-family-ui-dyn-location-auto`. Call
+`syncDynamicLocation(form)` after every change of the data model and before saving. When the position fields are
+removed, the toggle becomes editable again and keeps its value.
+
+**Attributes**: added to every device of the family. A list of attribute cards, each with a **type** (text) and a list
+of **key / values** rows (key: text; values: chips input, Enter or comma to add). Buttons: add attribute, remove
+attribute, add key, remove key. Empty state `dev-family-ui-attr-empty`. Rules: type and key `^[A-Za-z0-9_.-]{1,64}$`,
+unique types, unique keys in a type, at least one key per type, at most 20 types, 20 keys per type, 10 values per key,
+256 characters per value. When a device already has an attribute of the same type, the family keys are merged into it
+(the family values of a key replace the device ones); explain it in the hint `dev-family-ui-attr-help`.
+
 ### Save
 
 - Validate on the client first (rules above); show errors under the related inputs and keep the Save button enabled.
@@ -427,6 +454,7 @@ Every error body is `{ "status": "...", "message": "<slug>" }`. Always display `
 | 400 | `dev-family-field-*`, `dev-family-too-many-fields` | in card 4 (the server does not say which row: keep the client validation precise) |
 | 400 | `dev-family-field-encrypt-lock` | in card 4: the encryption of a saved field was modified, reload the family to restore it |
 | 400 | `dev-family-decoder-*` | in card 5 |
+| 400 | `dev-family-bat-*`, `dev-family-attr-*` | in card 6, under the related input |
 | 400 | `dev-family-update-conflict` | modal: the family was modified meanwhile, offer to reload it (local changes are lost) |
 | 400 | `dev-family-in-use` | toast (delete only) |
 | 403 | other `dev-family-*-forbidden`, `dev-family-user-not-found` (e.g. loading or editing a family not allowed) | toast, then back to the list |
@@ -484,7 +512,13 @@ Authorization: Bearer {{jwt}}
   ],
   "decoder": { "type": "object" },
   "tags": ["indoor", "lorawan"],
-  "hierarchy": { "vendor": "Milesight", "type": ["temperature", "humidity"], "model": "EM300-TH", "version": "v1" }
+  "hierarchy": { "vendor": "Milesight", "type": ["temperature", "humidity"], "model": "EM300-TH", "version": "v1" },
+  "batteryType": "LITHIUM_ION_3V6",
+  "batteryCapacity": 2600,
+  "batteryLowLevel": 3300,
+  "dynamicLocation": false,
+  "dataEncrypted": false,
+  "attributes": [ { "type": "site", "params": [ { "key": "building", "values": ["B1"] } ] } ]
 }
 ```
 
@@ -506,6 +540,12 @@ Response `201`:
   "decoder": { "type": "object" },
   "tags": ["indoor", "lorawan"],
   "hierarchy": { "vendor": "milesight", "type": ["temperature", "humidity"], "model": "em300-th", "version": "v1" },
+  "batteryType": "LITHIUM_ION_3V6",
+  "batteryCapacity": 2600,
+  "batteryLowLevel": 3300,
+  "dynamicLocation": false,
+  "dataEncrypted": false,
+  "attributes": [ { "type": "site", "params": [ { "key": "building", "values": ["B1"] } ] } ],
   "creationOnMs": 1733400000000,
   "updateOnMs": 1733400000000
 }
@@ -554,6 +594,7 @@ families.
 | Decoder type | `object` (implemented), `javascript`, `yaml_std` (not yet implemented) |
 | Aggregation | `none`, `sum`, `avg_min_max`, `min`, `max`, `count`, `count_distinct`, `first`, `last`, `increase`, `counter` — always use the `/aggregations` API for constraints and labels |
 | Unit | about 190 values — always use the `/units` API, never hard-code the list |
+| Battery type | `LITHIUM_POLYMER_3V7`, `LITHIUM_POLYMER_7V4`, `LITHIUM_ION_3V0`, `LITHIUM_ION_3V6`, `NIMH_1V2`, `NIMH_2V4`, `NIMH_3V6`, `NIMH_4V8`, `UNKNOWN_BATTERY_TYPE` (upper case, as is) |
 
 ## Validation rules (client-side summary)
 
@@ -571,6 +612,9 @@ These are the default server limits; the server stays the authority and returns 
 | fields | ≤ 200; name required, unique, ≤ 64 characters, `^[A-Za-z0-9_-]+$`; description ≤ 500 characters; type required |
 | aggregation | numeric-only aggregations need `integer` / `double`; arrays need an array-compatible aggregation |
 | isDeviceCharacteristic | non-array `integer` / `double`, unit `mV`, `V`, `percent`, `latitude`, `longitude`, `altitude` or `accuracy_meter`, not encrypted; at most one field per characteristic; latitude and longitude together |
+| batteryCapacity / batteryLowLevel | integers, 0 to 10000000 mAh / 0 to 100000 mV |
+| dynamicLocation | forced to `true` by the front-end when a latitude / longitude device characteristic exists |
+| attributes | ≤ 20 types, unique; ≤ 20 unique keys per type, at least one; type and key `^[A-Za-z0-9_.-]{1,64}$`; ≤ 10 values per key, each ≤ 256 characters |
 | encrypted | not on `boolean` fields, not on device characteristic fields; chosen when the field is created (with the family or added by an update), unchanged afterward |
 | decoder | `object` |
 
@@ -603,5 +647,7 @@ Before reporting the feature as done, check with a user having `ROLE_DEVICE_ADMI
   icon picked in the grid, a standard sensor type picked in the user's language, a few data model fields;
 - after save the URL holds the id and the form shows the normalized values; edit and save again;
 - `shared` scope with a group (group admin), `public` only for a god admin;
+- device defaults: battery type, capacity, low level saved and reloaded; flagging a latitude / longitude device
+  characteristic switches **Dynamic location** on and locks it; attributes added, edited and removed;
 - a family of another user opens read-only; delete asks for a confirmation; a family in use can't be deleted;
 - the pages are fully translated in every locale (no raw key displayed, including the reused components).

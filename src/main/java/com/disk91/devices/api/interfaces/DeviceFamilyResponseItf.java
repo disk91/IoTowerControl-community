@@ -24,6 +24,8 @@ import com.disk91.devices.mdb.entities.DeviceFamily;
 import com.disk91.devices.mdb.entities.sub.DevFamilyDecoder;
 import com.disk91.devices.mdb.entities.sub.DevFamilyField;
 import com.disk91.devices.mdb.entities.sub.DevFamilyHierarchy;
+import com.disk91.devices.interfaces.DeviceBatType;
+import com.disk91.devices.mdb.entities.sub.DevAttribute;
 import io.swagger.v3.oas.annotations.media.ArraySchema;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -84,6 +86,51 @@ public class DeviceFamilyResponseItf {
     @Schema(description = "Classification vendor / type / model / version", requiredMode = Schema.RequiredMode.REQUIRED)
     protected DevFamilyHierarchy hierarchy;
 
+    @Schema(
+            description = "Device default: type of battery used by the devices, copied into the devices when the family is assigned.",
+            example = "LITHIUM_ION_3V6",
+            requiredMode = Schema.RequiredMode.NOT_REQUIRED
+    )
+    protected DeviceBatType batteryType;
+
+    @Schema(
+            description = "Device default: battery capacity in mAh, 0 when unknown (0 to 10000000).",
+            example = "2600",
+            requiredMode = Schema.RequiredMode.NOT_REQUIRED
+    )
+    protected int batteryCapacity;
+
+    @Schema(
+            description = "Device default: battery low level in mV, 0 to apply a default based on the battery type (0 to 100000).",
+            example = "3300",
+            requiredMode = Schema.RequiredMode.NOT_REQUIRED
+    )
+    protected int batteryLowLevel;
+
+    @Schema(
+            description = "Device default: the device location is updated dynamically from the received positions. The front-end " +
+                    "sets it when the data structure has a position device characteristic.",
+            example = "true",
+            requiredMode = Schema.RequiredMode.NOT_REQUIRED
+    )
+    protected boolean dynamicLocation;
+
+    @Schema(
+            description = "Device default: the device data are encrypted.",
+            example = "false",
+            requiredMode = Schema.RequiredMode.NOT_REQUIRED
+    )
+    protected boolean dataEncrypted;
+
+    @ArraySchema(
+            arraySchema = @Schema(
+                    description = "Device default: attributes added to every device of the family, optional. Each type and " +
+                            "each key in a type is unique.",
+                    requiredMode = Schema.RequiredMode.NOT_REQUIRED
+            )
+    )
+    protected ArrayList<DevAttribute> attributes;
+
     @Schema(description = "Creation date in ms since epoch", example = "1733400000000", requiredMode = Schema.RequiredMode.REQUIRED)
     protected long creationOnMs;
 
@@ -109,6 +156,12 @@ public class DeviceFamilyResponseItf {
         this.decoder = f.getDecoder();
         this.tags = f.getTags();
         this.hierarchy = f.getHierarchy();
+        this.batteryType = f.getBatteryType();
+        this.batteryCapacity = f.getBatteryCapacity();
+        this.batteryLowLevel = f.getBatteryLowLevel();
+        this.dynamicLocation = f.isDynamicLocation();
+        this.dataEncrypted = f.isDataEncrypted();
+        this.attributes = f.getAttributes();
         this.creationOnMs = f.getCreationOnMs();
         this.updateOnMs = f.getUpdateOnMs();
     }
@@ -242,5 +295,53 @@ public class DeviceFamilyResponseItf {
 
     public void setSharedGroups(ArrayList<DeviceFamilyGroupResponseItf> sharedGroups) {
         this.sharedGroups = sharedGroups;
+    }
+
+    public DeviceBatType getBatteryType() {
+        return batteryType;
+    }
+
+    public void setBatteryType(DeviceBatType batteryType) {
+        this.batteryType = batteryType;
+    }
+
+    public int getBatteryCapacity() {
+        return batteryCapacity;
+    }
+
+    public void setBatteryCapacity(int batteryCapacity) {
+        this.batteryCapacity = batteryCapacity;
+    }
+
+    public int getBatteryLowLevel() {
+        return batteryLowLevel;
+    }
+
+    public void setBatteryLowLevel(int batteryLowLevel) {
+        this.batteryLowLevel = batteryLowLevel;
+    }
+
+    public boolean isDynamicLocation() {
+        return dynamicLocation;
+    }
+
+    public void setDynamicLocation(boolean dynamicLocation) {
+        this.dynamicLocation = dynamicLocation;
+    }
+
+    public boolean isDataEncrypted() {
+        return dataEncrypted;
+    }
+
+    public void setDataEncrypted(boolean dataEncrypted) {
+        this.dataEncrypted = dataEncrypted;
+    }
+
+    public ArrayList<DevAttribute> getAttributes() {
+        return attributes;
+    }
+
+    public void setAttributes(ArrayList<DevAttribute> attributes) {
+        this.attributes = attributes;
     }
 }

@@ -20,7 +20,9 @@
 package com.disk91.devices.mdb.entities;
 
 import com.disk91.common.tools.CloneableObject;
+import com.disk91.devices.interfaces.DeviceBatType;
 import com.disk91.devices.interfaces.DeviceFamilyScope;
+import com.disk91.devices.mdb.entities.sub.DevAttribute;
 import com.disk91.devices.mdb.entities.sub.DevFamilyDecoder;
 import com.disk91.devices.mdb.entities.sub.DevFamilyField;
 import com.disk91.devices.mdb.entities.sub.DevFamilyHierarchy;
@@ -94,6 +96,20 @@ public class DeviceFamily implements CloneableObject<DeviceFamily> {
     // Classification vendor / type / model / version (lower case)
     protected DevFamilyHierarchy hierarchy;
 
+    // Device defaults: copied into the devices when the family is assigned
+    // type of battery used by the devices
+    protected DeviceBatType batteryType;
+    // battery capacity in mAh, 0 when unknown
+    protected int batteryCapacity;
+    // battery low level in mV, 0 when a default based on the type applies
+    protected int batteryLowLevel;
+    // the device location is updated dynamically from the received positions
+    protected boolean dynamicLocation;
+    // the device data are encrypted
+    protected boolean dataEncrypted;
+    // attributes added to every device of the family (optional)
+    protected ArrayList<DevAttribute> attributes;
+
     // Creation and last modification tracking
     protected long creationOnMs;
     protected String creationBy;
@@ -122,6 +138,12 @@ public class DeviceFamily implements CloneableObject<DeviceFamily> {
         f.setDecoder(null);
         f.setTags(new ArrayList<>());
         f.setHierarchy(new DevFamilyHierarchy());
+        f.setBatteryType(DeviceBatType.UNKNOWN_BATTERY_TYPE);
+        f.setBatteryCapacity(0);
+        f.setBatteryLowLevel(0);
+        f.setDynamicLocation(false);
+        f.setDataEncrypted(false);
+        f.setAttributes(new ArrayList<>());
         f.setCreationOnMs(now);
         f.setCreationBy(owner);
         f.setUpdateOnMs(now);
@@ -189,6 +211,17 @@ public class DeviceFamily implements CloneableObject<DeviceFamily> {
         f.setDecoder( (decoder != null) ? decoder.clone() : null );
         f.setTags( (tags != null) ? new ArrayList<>(tags) : new ArrayList<>() );
         f.setHierarchy( (hierarchy != null) ? hierarchy.clone() : new DevFamilyHierarchy() );
+        f.setBatteryType(batteryType);
+        f.setBatteryCapacity(batteryCapacity);
+        f.setBatteryLowLevel(batteryLowLevel);
+        f.setDynamicLocation(dynamicLocation);
+        f.setDataEncrypted(dataEncrypted);
+        f.setAttributes(new ArrayList<>());
+        if ( attributes != null ) {
+            for ( DevAttribute a : attributes ) {
+                f.getAttributes().add(a.clone());
+            }
+        }
         f.setCreationOnMs(creationOnMs);
         f.setCreationBy(creationBy);
         f.setUpdateOnMs(updateOnMs);
@@ -333,5 +366,56 @@ public class DeviceFamily implements CloneableObject<DeviceFamily> {
 
     public void setUpdateBy(String updateBy) {
         this.updateBy = updateBy;
+    }
+
+    public DeviceBatType getBatteryType() {
+        // Families created before the device defaults have no battery type
+        return ( batteryType != null ) ? batteryType : DeviceBatType.UNKNOWN_BATTERY_TYPE;
+    }
+
+    public void setBatteryType(DeviceBatType batteryType) {
+        this.batteryType = batteryType;
+    }
+
+    public int getBatteryCapacity() {
+        return batteryCapacity;
+    }
+
+    public void setBatteryCapacity(int batteryCapacity) {
+        this.batteryCapacity = batteryCapacity;
+    }
+
+    public int getBatteryLowLevel() {
+        return batteryLowLevel;
+    }
+
+    public void setBatteryLowLevel(int batteryLowLevel) {
+        this.batteryLowLevel = batteryLowLevel;
+    }
+
+    public boolean isDynamicLocation() {
+        return dynamicLocation;
+    }
+
+    public void setDynamicLocation(boolean dynamicLocation) {
+        this.dynamicLocation = dynamicLocation;
+    }
+
+    public boolean isDataEncrypted() {
+        return dataEncrypted;
+    }
+
+    public void setDataEncrypted(boolean dataEncrypted) {
+        this.dataEncrypted = dataEncrypted;
+    }
+
+    public ArrayList<DevAttribute> getAttributes() {
+        // Families created before the device defaults have no attribute list
+        if ( attributes == null ) attributes = new ArrayList<>();
+        return attributes;
+    }
+
+    public void setAttributes(ArrayList<DevAttribute> attributes) {
+        this.attributes = attributes;
     }
 }

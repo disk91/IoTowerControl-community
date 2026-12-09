@@ -30,6 +30,9 @@ import com.disk91.devices.api.interfaces.*;
 import com.disk91.devices.config.ActionCatalog;
 import com.disk91.devices.config.DevicesConfig;
 import com.disk91.devices.interfaces.*;
+import com.disk91.devices.mdb.entities.sub.DevAttribute;
+import com.disk91.devices.mdb.entities.Device;
+import com.disk91.common.interfaces.KeyValues;
 import com.disk91.devices.mdb.entities.DeviceFamily;
 import com.disk91.devices.mdb.entities.sub.DevFamilyDecoder;
 import com.disk91.devices.mdb.entities.sub.DevFamilyField;
@@ -416,6 +419,89 @@ public class DeviceFamilyService {
         }
     }
 
+    // Device defaults limits
+    public static final int BATTERY_CAPACITY_MAX_MAH = 10_000_000;
+    // Attribute type and key: identifiers, letters, digits and _ . -
+    protected static final Pattern ATTRIBUTE_ID_PATTERN = Pattern.compile("^[A-Za-z0-9_.-]{1,64}$");
+
+    /**
+     * Validate the battery capacity of the device defaults
+     * @param capacity - capacity in mAh, 0 when unknown
+     * @return the capacity
+     * @throws ITParseException - when out of range
+     */
+    public int validateBatteryCapacity(int capacity) throws ITParseException {
+        if ( capacity < 0 || capacity > BATTERY_CAPACITY_MAX_MAH ) throw new ITParseException("dev-family-bat-capa-invalid");
+        return capacity;
+    }
+
+    /**
+     * Validate the battery low level of the device defaults
+     * @param lowLevel - low level in mV, 0 to apply the default of the battery type
+     * @return the low level
+     * @throws ITParseException - when out of range
+     */
+    public int validateBatteryLowLevel(int lowLevel) throws ITParseException {
+        if ( lowLevel < 0 || lowLevel > Device.BATTERY_MAX_MV ) throw new ITParseException("dev-family-bat-low-invalid");
+        return lowLevel;
+    }
+
+    /**
+     * Validate and normalize the attributes added to every device of the family. Types are unique, keys are unique
+     * in a type, values are trimmed and checked against injections.
+     * @param attributes - raw attributes, null means none
+     * @param requester - requester for logging purpose
+     * @return the normalized attributes, a new list
+     * @throws ITParseException - when an attribute is invalid or a limit is reached
+     * @throws ITHackerException - when an injection attempt is detected
+     */
+    public ArrayList<DevAttribute> validateAttributes(List<DevAttribute> attributes, String requester)
+            throws ITParseException, ITHackerException {
+        ArrayList<DevAttribute> result = new ArrayList<>();
+        if ( attributes == null ) return result;
+        if ( attributes.size() > devicesConfig.getDevicesFamilyAttributesMax() ) throw new ITParseException("dev-family-attr-too-many");
+
+        HashSet<String> types = new HashSet<>();
+        for ( DevAttribute a : attributes ) {
+            if ( a == null || a.getType() == null ) throw new ITParseException("dev-family-attr-type-invalid");
+            String type = a.getType().trim();
+            checkSuspicious(type, requester);
+            if ( !ATTRIBUTE_ID_PATTERN.matcher(type).matches() ) throw new ITParseException("dev-family-attr-type-invalid");
+            if ( !types.add(type) ) throw new ITParseException("dev-family-attr-type-dup");
+            if ( a.getParams() == null || a.getParams().isEmpty() ) throw new ITParseException("dev-family-attr-key-invalid");
+            if ( a.getParams().size() > devicesConfig.getDevicesFamilyAttributeParamsMax() ) throw new ITParseException("dev-family-attr-params-many");
+
+            DevAttribute n = new DevAttribute();
+            n.setType(type);
+            n.setParams(new ArrayList<>());
+            HashSet<String> keys = new HashSet<>();
+            for ( KeyValues kv : a.getParams() ) {
+                if ( kv == null || kv.getKey() == null ) throw new ITParseException("dev-family-attr-key-invalid");
+                String key = kv.getKey().trim();
+                checkSuspicious(key, requester);
+                if ( !ATTRIBUTE_ID_PATTERN.matcher(key).matches() ) throw new ITParseException("dev-family-attr-key-invalid");
+                if ( !keys.add(key) ) throw new ITParseException("dev-family-attr-key-dup");
+                if ( kv.getValues() == null || kv.getValues().size() > devicesConfig.getDevicesFamilyAttributeValuesMax() ) {
+                    throw new ITParseException("dev-family-attr-value-invalid");
+                }
+                ArrayList<String> values = new ArrayList<>();
+                for ( String v : kv.getValues() ) {
+                    if ( v == null ) throw new ITParseException("dev-family-attr-value-invalid");
+                    String value = v.trim();
+                    checkSuspicious(value, requester);
+                    if ( value.length() > devicesConfig.getDevicesFamilyAttributeValueMaxLength() ) throw new ITParseException("dev-family-attr-value-invalid");
+                    values.add(value);
+                }
+                KeyValues nkv = new KeyValues();
+                nkv.setKey(key);
+                nkv.setValues(values);
+                n.getParams().add(nkv);
+            }
+            result.add(n);
+        }
+        return result;
+    }
+
     /**
      * Validate the decoder configuration
      * @param decoder - raw decoder configuration
@@ -630,6 +716,13 @@ public class DeviceFamilyService {
         f.setDecoder(validateDecoder(body.getDecoder()));
         f.setTags(validateTags(body.getTags(), requester));
         f.setHierarchy(validateHierarchy(body.getHierarchy(), requester));
+        // Device defaults
+        f.setBatteryType( (body.getBatteryType() != null) ? body.getBatteryType() : DeviceBatType.UNKNOWN_BATTERY_TYPE );
+        f.setBatteryCapacity(validateBatteryCapacity(body.getBatteryCapacity()));
+        f.setBatteryLowLevel(validateBatteryLowLevel(body.getBatteryLowLevel()));
+        f.setDynamicLocation(body.isDynamicLocation());
+        f.setDataEncrypted(body.isDataEncrypted());
+        f.setAttributes(validateAttributes(body.getAttributes(), requester));
 
         f = deviceFamilyCache.saveFamily(f);
         log.info("[devices] Device family {} created by {} with scope {}", f.getId(), user.getLogin(), f.getScope());
@@ -711,6 +804,13 @@ public class DeviceFamilyService {
         if ( body.getDecoder() != null ) f.setDecoder(validateDecoder(body.getDecoder()));
         if ( body.getTags() != null ) f.setTags(validateTags(body.getTags(), requester));
         if ( body.getHierarchy() != null ) f.setHierarchy(validateHierarchy(body.getHierarchy(), requester));
+        // Device defaults, they apply to the devices assigned to the family afterward
+        if ( body.getBatteryType() != null ) f.setBatteryType(body.getBatteryType());
+        if ( body.getBatteryCapacity() != null ) f.setBatteryCapacity(validateBatteryCapacity(body.getBatteryCapacity()));
+        if ( body.getBatteryLowLevel() != null ) f.setBatteryLowLevel(validateBatteryLowLevel(body.getBatteryLowLevel()));
+        if ( body.getDynamicLocation() != null ) f.setDynamicLocation(body.getDynamicLocation());
+        if ( body.getDataEncrypted() != null ) f.setDataEncrypted(body.getDataEncrypted());
+        if ( body.getAttributes() != null ) f.setAttributes(validateAttributes(body.getAttributes(), requester));
 
         f.setUpdateOnMs(Now.NowUtcMs());
         f.setUpdateBy(user.getLogin());

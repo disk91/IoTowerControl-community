@@ -26,6 +26,7 @@
 package com.disk91.devices.mdb.entities;
 
 
+import com.disk91.common.interfaces.KeyValues;
 import com.disk91.common.tools.CloneableObject;
 import com.disk91.common.tools.EncryptionHelper;
 import com.disk91.common.tools.GeolocationTools;
@@ -517,6 +518,43 @@ public class Device implements CloneableObject<Device> {
         }
         batteryUpdateMs = timeMs;
         return true;
+    }
+
+    /**
+     * Assign a device family to the device and copy its device defaults: battery type, capacity and low level, dynamic
+     * location, data encryption flag. The family attributes are merged into the device attributes: a missing type is
+     * added, an existing type gets the family keys (the values of a key defined by the family are replaced), the
+     * other keys and types of the device are kept.
+     * @param family - device family to apply, nothing is done when null
+     */
+    public void applyFamily(DeviceFamily family) {
+        if ( family == null ) return;
+        this.familyId = family.getId();
+        this.batteryType = family.getBatteryType();
+        this.batteryCapacity = family.getBatteryCapacity();
+        this.batteryLowLevel = family.getBatteryLowLevel();
+        this.dynamicLocation = family.isDynamicLocation();
+        this.dataEncrypted = family.isDataEncrypted();
+
+        if ( this.attributes == null ) this.attributes = new ArrayList<>();
+        for ( DevAttribute fa : family.getAttributes() ) {
+            DevAttribute existing = null;
+            for ( DevAttribute a : this.attributes ) {
+                if ( a.getType() != null && a.getType().equals(fa.getType()) ) {
+                    existing = a;
+                    break;
+                }
+            }
+            if ( existing == null ) {
+                this.attributes.add(fa.clone());
+                continue;
+            }
+            if ( existing.getParams() == null ) existing.setParams(new ArrayList<>());
+            for ( KeyValues kv : fa.getParams() ) {
+                existing.getParams().removeIf(p -> p.getKey() != null && p.getKey().equals(kv.getKey()));
+                existing.getParams().add(kv.clone());
+            }
+        }
     }
 
     // H3 resolution of the clear hex location (about 3m2) and of the encrypted one (about 1m2)

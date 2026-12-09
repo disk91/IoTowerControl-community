@@ -190,6 +190,31 @@ public class DevicesConfig {
         return devicesFamilyHierarchyTypesMax;
     }
 
+    // Device default attributes defined in a family
+    @Value("${devices.family.attributes.max:20}")
+    protected int devicesFamilyAttributesMax;
+    public int getDevicesFamilyAttributesMax() {
+        return devicesFamilyAttributesMax;
+    }
+
+    @Value("${devices.family.attribute.params.max:20}")
+    protected int devicesFamilyAttributeParamsMax;
+    public int getDevicesFamilyAttributeParamsMax() {
+        return devicesFamilyAttributeParamsMax;
+    }
+
+    @Value("${devices.family.attribute.values.max:10}")
+    protected int devicesFamilyAttributeValuesMax;
+    public int getDevicesFamilyAttributeValuesMax() {
+        return devicesFamilyAttributeValuesMax;
+    }
+
+    @Value("${devices.family.attribute.value.max.length:256}")
+    protected int devicesFamilyAttributeValueMaxLength;
+    public int getDevicesFamilyAttributeValueMaxLength() {
+        return devicesFamilyAttributeValueMaxLength;
+    }
+
     @Value("${devices.family.search.default.page.size:50}")
     protected int devicesFamilySearchDefaultPageSize;
     public int getDevicesFamilySearchDefaultPageSize() {

@@ -59,6 +59,32 @@ export interface DeviceFamilyGroup {
 }
 
 /** Full device family, returned by GET /{id}, POST and PUT */
+/** Battery types, JSON values as is (upper case), labels in BATTERY_TYPE_LABELS */
+export const BATTERY_TYPES = [
+    'LITHIUM_POLYMER_3V7', 'LITHIUM_POLYMER_7V4', 'LITHIUM_ION_3V0', 'LITHIUM_ION_3V6',
+    'NIMH_1V2', 'NIMH_2V4', 'NIMH_3V6', 'NIMH_4V8', 'UNKNOWN_BATTERY_TYPE',
+] as const;
+export type DeviceBatType = typeof BATTERY_TYPES[number];
+
+/** i18n label key of each battery type */
+export const BATTERY_TYPE_LABELS: Record<DeviceBatType, string> = {
+    LITHIUM_POLYMER_3V7: 'dev-family-ui-bat-type-lithium_polymer_3v7',
+    LITHIUM_POLYMER_7V4: 'dev-family-ui-bat-type-lithium_polymer_7v4',
+    LITHIUM_ION_3V0: 'dev-family-ui-bat-type-lithium_ion_3v0',
+    LITHIUM_ION_3V6: 'dev-family-ui-bat-type-lithium_ion_3v6',
+    NIMH_1V2: 'dev-family-ui-bat-type-nimh_1v2',
+    NIMH_2V4: 'dev-family-ui-bat-type-nimh_2v4',
+    NIMH_3V6: 'dev-family-ui-bat-type-nimh_3v6',
+    NIMH_4V8: 'dev-family-ui-bat-type-nimh_4v8',
+    UNKNOWN_BATTERY_TYPE: 'dev-family-ui-bat-type-unknown_battery_type',
+};
+
+/** Device attribute: a type with key / values parameters */
+export interface DevAttribute {
+    type: string;
+    params: { key: string; values: string[] }[];
+}
+
 export interface DeviceFamily {
     /** Technical id, never displayed */
     id: string;
@@ -80,6 +106,17 @@ export interface DeviceFamily {
     decoder: DevFamilyDecoder;
     tags: string[];
     hierarchy: DevFamilyHierarchy;
+    /** Device defaults, copied into the devices when the family is assigned */
+    batteryType: DeviceBatType;
+    /** mAh, 0 when unknown */
+    batteryCapacity: number;
+    /** mV, 0 for the default of the battery type */
+    batteryLowLevel: number;
+    /** Forced to true by the front-end when a position device characteristic exists (syncDynamicLocation) */
+    dynamicLocation: boolean;
+    dataEncrypted: boolean;
+    /** Optional attributes added to every device of the family */
+    attributes: DevAttribute[];
     creationOnMs: number;
     updateOnMs: number;
 }
@@ -121,6 +158,17 @@ export interface DeviceFamilyCreateBody {
     decoder: DevFamilyDecoder;
     tags: string[];
     hierarchy: DevFamilyHierarchy;
+    /** Device defaults, copied into the devices when the family is assigned */
+    batteryType: DeviceBatType;
+    /** mAh, 0 when unknown */
+    batteryCapacity: number;
+    /** mV, 0 for the default of the battery type */
+    batteryLowLevel: number;
+    /** Forced to true by the front-end when a position device characteristic exists (syncDynamicLocation) */
+    dynamicLocation: boolean;
+    dataEncrypted: boolean;
+    /** Optional attributes added to every device of the family */
+    attributes: DevAttribute[];
 }
 
 /** Update body: a null / missing field is left unchanged, a list replaces the stored one */
@@ -358,6 +406,9 @@ export const normalizeToken = (s: string | null | undefined) => (s ?? '')
 export const normalizeTokens = (list: (string | null | undefined)[] | null | undefined) =>
     [...new Set((list ?? []).map(normalizeToken).filter(x => x))];
 
+/** Device attribute type and key */
+const ATTRIBUTE_ID = /^[A-Za-z0-9_.-]{1,64}$/;
+
 /** Returns a map input-key → i18n slug, empty when the form is valid */
 export function validateFamily(f: DeviceFamilyCreateBody): Record<string, string> {
     const e: Record<string, string> = {};
@@ -416,6 +467,28 @@ export function validateFamily(f: DeviceFamilyCreateBody): Record<string, string
         e.dataStruct = 'dev-family-field-char-position';
 
     if (f.decoder?.type !== 'object') e.decoder = 'dev-family-decoder-not-impl';
+
+    // Device defaults
+    if (!Number.isInteger(f.batteryCapacity) || f.batteryCapacity < 0 || f.batteryCapacity > 10000000) e.batteryCapacity = 'dev-family-bat-capa-invalid';
+    if (!Number.isInteger(f.batteryLowLevel) || f.batteryLowLevel < 0 || f.batteryLowLevel > 100000) e.batteryLowLevel = 'dev-family-bat-low-invalid';
+    if (f.attributes.length > 20) e.attributes = 'dev-family-attr-too-many';
+    const types = new Set<string>();
+    f.attributes.forEach((a, i) => {
+        const type = a.type.trim();
+        if (!ATTRIBUTE_ID.test(type)) e['attr.' + i + '.type'] = 'dev-family-attr-type-invalid';
+        else if (types.has(type)) e['attr.' + i + '.type'] = 'dev-family-attr-type-dup';
+        types.add(type);
+        if (a.params.length === 0) e['attr.' + i + '.params'] = 'dev-family-attr-key-invalid';
+        else if (a.params.length > 20) e['attr.' + i + '.params'] = 'dev-family-attr-params-many';
+        const keys = new Set<string>();
+        a.params.forEach((p, j) => {
+            const key = p.key.trim();
+            if (!ATTRIBUTE_ID.test(key)) e['attr.' + i + '.' + j + '.key'] = 'dev-family-attr-key-invalid';
+            else if (keys.has(key)) e['attr.' + i + '.' + j + '.key'] = 'dev-family-attr-key-dup';
+            keys.add(key);
+            if (p.values.length > 10 || p.values.some(v => v.trim().length > 256)) e['attr.' + i + '.' + j + '.values'] = 'dev-family-attr-value-invalid';
+        });
+    });
     return e;
 }
 ```
@@ -432,7 +505,26 @@ export function newFamilyForm(): DeviceFamilyCreateBody {
         scope: 'personal', sharedWith: [], name: '', description: '', icon: '',
         dataStruct: [], decoder: { type: 'object' }, tags: [],
         hierarchy: { vendor: '', type: [], model: '', version: '' },
+        batteryType: 'UNKNOWN_BATTERY_TYPE', batteryCapacity: 0, batteryLowLevel: 0,
+        dynamicLocation: false, dataEncrypted: false, attributes: [],
     };
+}
+
+/** True when the data model holds a position device characteristic (latitude or longitude) */
+export function hasPositionCharacteristic(f: DeviceFamilyCreateBody): boolean {
+    return f.dataStruct.some(d => d.isDeviceCharacteristic && (d.unit === 'latitude' || d.unit === 'longitude'));
+}
+
+/**
+ * Dynamic location is set by the front-end: forced to true when the data model holds a position device characteristic.
+ * Call after every data model change and before saving. Returns true when the toggle must be read-only.
+ */
+export function syncDynamicLocation(f: DeviceFamilyCreateBody): boolean {
+    if (hasPositionCharacteristic(f)) {
+        f.dynamicLocation = true;
+        return true;
+    }
+    return false;
 }
 
 /** New data model row */
@@ -552,6 +644,9 @@ export function formFromFamily(f: DeviceFamily): DeviceFamilyCreateBody {
         icon: f.icon ?? '', dataStruct: f.dataStruct.map(d => ({ ...d, encrypted: !!d.encrypted, isDeviceCharacteristic: !!d.isDeviceCharacteristic })), decoder: { ...f.decoder },
         tags: [...(f.tags ?? [])],
         hierarchy: { ...f.hierarchy, type: [...(f.hierarchy.type ?? [])] },
+        batteryType: f.batteryType ?? 'UNKNOWN_BATTERY_TYPE', batteryCapacity: f.batteryCapacity ?? 0,
+        batteryLowLevel: f.batteryLowLevel ?? 0, dynamicLocation: !!f.dynamicLocation, dataEncrypted: !!f.dataEncrypted,
+        attributes: (f.attributes ?? []).map(a => ({ type: a.type, params: a.params.map(p => ({ key: p.key, values: [...p.values] })) })),
     };
 }
 
@@ -572,6 +667,11 @@ export function bodyFromForm(f: DeviceFamilyCreateBody): DeviceFamilyCreateBody 
         tags: normalizeTokens(f.tags),
         sharedWith: f.scope === 'shared' ? [...f.sharedWith] : [],
         dataStruct: f.dataStruct.map(d => ({ ...d, name: d.name.trim() })),
+        dynamicLocation: hasPositionCharacteristic(f) || f.dynamicLocation,
+        attributes: f.attributes.map(a => ({
+            type: a.type.trim(),
+            params: a.params.map(p => ({ key: p.key.trim(), values: p.values.map(v => v.trim()) })),
+        })),
     };
 }
 ```

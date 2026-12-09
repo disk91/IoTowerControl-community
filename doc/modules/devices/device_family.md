@@ -108,7 +108,23 @@ In general, a device family is read-only for users who are not its creators.
         "model" : "string"          // vendor reference of the device model, like 'mib520', 'foxtrackr', 'myteepi'
         "version" : "string"        // version of the device. V1, v2, v3...
     },
-  
+
+    // Device defaults: copied into the devices when the family is assigned (device auto-creation with the group
+    // default family). Changing them does not modify the devices already assigned.
+    "batteryType" : "batType",      // type of battery used by the devices (see device structure), default UNKNOWN_BATTERY_TYPE
+    "batteryCapacity" : "number",   // battery capacity in mAh, 0 when unknown
+    "batteryLowLevel" : "number",   // battery low level in mV, 0 to apply a default based on the battery type
+    "dynamicLocation" : "boolean",  // the device location is updated dynamically from the received positions. Set by the
+                                    // front-end when the data structure contains a position device characteristic.
+    "dataEncrypted" : "boolean",    // the device data are encrypted
+    "attributes" : [                // optional, attributes added to every device of the family (same structure as the device attributes)
+      {
+        "type" : "string",          // attribute type, unique in the family
+        "params" : [
+          { "key" : "string", "values" : ["string"] }   // key unique in the type
+        ]
+      }
+    ]
 }
 ```
 
@@ -212,6 +228,16 @@ All endpoints are under `/devices/1.0/family` and require `ROLE_LOGIN_COMPLETE`.
 Error slugs are listed in [i18n.md](./i18n.md), examples in [device-family-test.http](./device-family-test.http).
 
 #### Business rules
+
+- Device defaults: `batteryCapacity` 0 to 10000000 mAh (`dev-family-bat-capa-invalid`), `batteryLowLevel` 0 to 100000 mV
+  (`dev-family-bat-low-invalid`). Attributes: at most 20 types (`dev-family-attr-too-many`), type and key
+  `^[A-Za-z0-9_.-]{1,64}$` (`dev-family-attr-type-invalid`, `dev-family-attr-key-invalid`), unique types and unique keys
+  in a type (`dev-family-attr-type-dup`, `dev-family-attr-key-dup`), at most 20 keys per type
+  (`dev-family-attr-params-many`), at most 10 values per key of 256 characters (`dev-family-attr-value-invalid`). Limits
+  are configurable (`devices.family.attribute*`). `dynamicLocation` is not computed by the backend.
+- When a device gets a family (`Device.applyFamily`), the defaults are copied; the family attributes are merged into the
+  device attributes: a missing type is added, the values of the keys defined by the family replace the device values,
+  the other types and keys of the device are kept.
 
 - **Personal** scope: any device admin; only the owner can read it.
 - **Shared** scope: requires `ROLE_GROUP_ADMIN` (or god admin). Each group added must be a group the requester belongs to

@@ -33,6 +33,10 @@ import com.disk91.devices.mdb.entities.sub.DevFamilyDecoder;
 import com.disk91.devices.mdb.entities.sub.DevFamilyField;
 import com.disk91.devices.mdb.entities.sub.DevFamilyHierarchy;
 import com.disk91.devices.mdb.entities.DeviceFamily;
+import com.disk91.devices.mdb.entities.Device;
+import com.disk91.devices.mdb.entities.sub.DevAttribute;
+import com.disk91.devices.api.interfaces.DeviceFamilyUpdateBody;
+import com.disk91.common.interfaces.KeyValues;
 import com.disk91.devices.services.DeviceFamilyCache;
 import com.disk91.devices.services.DeviceFamilyService;
 import com.disk91.groups.tools.GroupsHierarchySimplified;
@@ -95,6 +99,10 @@ public class DeviceFamilyValidationTests {
         lenient().when(devicesConfig.getDevicesFamilyTagMaxLength()).thenReturn(32);
         lenient().when(devicesConfig.getDevicesFamilyHierarchyMaxLength()).thenReturn(64);
         lenient().when(devicesConfig.getDevicesFamilyHierarchyTypesMax()).thenReturn(3);
+        lenient().when(devicesConfig.getDevicesFamilyAttributesMax()).thenReturn(3);
+        lenient().when(devicesConfig.getDevicesFamilyAttributeParamsMax()).thenReturn(2);
+        lenient().when(devicesConfig.getDevicesFamilyAttributeValuesMax()).thenReturn(2);
+        lenient().when(devicesConfig.getDevicesFamilyAttributeValueMaxLength()).thenReturn(16);
     }
 
     private DevFamilyField field(String name, DeviceFamilyFieldType type, DeviceFamilyAggregation aggregation) {
@@ -319,6 +327,105 @@ public class DeviceFamilyValidationTests {
         assertTrue(mapper.writeValueAsString(parsed).contains("\"isDeviceCharacteristic\":true"));
         assertFalse(mapper.writeValueAsString(parsed).contains("isBattery"));
         assertFalse(mapper.readValue("{\"name\":\"x\",\"type\":\"integer\"}", DevFamilyField.class).getIsDeviceCharacteristic());
+    }
+
+    // ==========================================================================
+    // Device defaults
+
+    @Test
+    public void testBatteryDefaults() throws Exception {
+        assertEquals(0, deviceFamilyService.validateBatteryCapacity(0));
+        assertEquals(2600, deviceFamilyService.validateBatteryCapacity(2600));
+        assertEquals(DeviceFamilyService.BATTERY_CAPACITY_MAX_MAH, deviceFamilyService.validateBatteryCapacity(DeviceFamilyService.BATTERY_CAPACITY_MAX_MAH));
+        assertSlug("dev-family-bat-capa-invalid", ITParseException.class, () -> deviceFamilyService.validateBatteryCapacity(-1));
+        assertSlug("dev-family-bat-capa-invalid", ITParseException.class, () -> deviceFamilyService.validateBatteryCapacity(DeviceFamilyService.BATTERY_CAPACITY_MAX_MAH + 1));
+        assertEquals(3300, deviceFamilyService.validateBatteryLowLevel(3300));
+        assertEquals(0, deviceFamilyService.validateBatteryLowLevel(0));
+        assertSlug("dev-family-bat-low-invalid", ITParseException.class, () -> deviceFamilyService.validateBatteryLowLevel(-1));
+        assertSlug("dev-family-bat-low-invalid", ITParseException.class, () -> deviceFamilyService.validateBatteryLowLevel(Device.BATTERY_MAX_MV + 1));
+    }
+
+    private KeyValues kv(String key, String... values) {
+        KeyValues k = new KeyValues();
+        k.setKey(key);
+        k.setValues(new ArrayList<>(List.of(values)));
+        return k;
+    }
+
+    private DevAttribute attr(String type, KeyValues... params) {
+        DevAttribute a = new DevAttribute();
+        a.setType(type);
+        a.setParams(new ArrayList<>(List.of(params)));
+        return a;
+    }
+
+    @Test
+    public void testAttributes() throws Exception {
+        assertTrue(deviceFamilyService.validateAttributes(null, "test").isEmpty(), "optional");
+        List<DevAttribute> r = deviceFamilyService.validateAttributes(List.of(
+                attr(" site ", kv(" building ", " B1 ", "B2"), kv("floor", "3")),
+                attr("owner.team", kv("name", "ops"))), "test");
+        assertEquals(2, r.size());
+        assertEquals("site", r.get(0).getType(), "type trimmed");
+        assertEquals("building", r.get(0).getParams().get(0).getKey(), "key trimmed");
+        assertEquals(List.of("B1", "B2"), r.get(0).getParams().get(0).getValues(), "values trimmed");
+        assertEquals("", deviceFamilyService.validateAttributes(List.of(attr("t", kv("k", ""))), "test").get(0).getParams().get(0).getValues().get(0),
+                "empty value accepted");
+
+        assertSlug("dev-family-attr-too-many", ITParseException.class, () -> deviceFamilyService.validateAttributes(List.of(
+                attr("a", kv("k", "v")), attr("b", kv("k", "v")), attr("c", kv("k", "v")), attr("d", kv("k", "v"))), "test"));
+        assertSlug("dev-family-attr-type-invalid", ITParseException.class, () -> deviceFamilyService.validateAttributes(List.of(attr("bad type", kv("k", "v"))), "test"));
+        assertSlug("dev-family-attr-type-invalid", ITParseException.class, () -> deviceFamilyService.validateAttributes(List.of(attr(null, kv("k", "v"))), "test"));
+        assertSlug("dev-family-attr-type-dup", ITParseException.class, () -> deviceFamilyService.validateAttributes(List.of(attr("a", kv("k", "v")), attr(" a", kv("k", "v"))), "test"));
+        assertSlug("dev-family-attr-key-invalid", ITParseException.class, () -> deviceFamilyService.validateAttributes(List.of(attr("a")), "test"));
+        assertSlug("dev-family-attr-key-invalid", ITParseException.class, () -> deviceFamilyService.validateAttributes(List.of(attr("a", kv("k/x", "v"))), "test"));
+        assertSlug("dev-family-attr-key-dup", ITParseException.class, () -> deviceFamilyService.validateAttributes(List.of(attr("a", kv("k", "v"), kv("k", "w"))), "test"));
+        assertSlug("dev-family-attr-params-many", ITParseException.class, () -> deviceFamilyService.validateAttributes(List.of(attr("a", kv("k", "v"), kv("l", "v"), kv("m", "v"))), "test"));
+        assertSlug("dev-family-attr-value-invalid", ITParseException.class, () -> deviceFamilyService.validateAttributes(List.of(attr("a", kv("k", "v", "w", "x"))), "test"));
+        assertSlug("dev-family-attr-value-invalid", ITParseException.class, () -> deviceFamilyService.validateAttributes(List.of(attr("a", kv("k", "x".repeat(17)))), "test"));
+        KeyValues noValues = new KeyValues();
+        noValues.setKey("k");
+        assertSlug("dev-family-attr-value-invalid", ITParseException.class, () -> deviceFamilyService.validateAttributes(List.of(attr("a", noValues)), "test"));
+        assertSlug("dev-family-suspicious-input", ITHackerException.class, () -> deviceFamilyService.validateAttributes(List.of(attr("a", kv("k", "<script>"))), "test"));
+    }
+
+    @Test
+    public void testDeviceDefaultsJson() throws Exception {
+        DeviceFamilyCreateBody b = mapper.readValue("{\"batteryType\":\"LITHIUM_ION_3V6\",\"batteryCapacity\":2600,\"batteryLowLevel\":3300," +
+                "\"dynamicLocation\":true,\"dataEncrypted\":true,\"attributes\":[{\"type\":\"site\",\"params\":[{\"key\":\"building\",\"values\":[\"B1\"]}]}]}",
+                DeviceFamilyCreateBody.class);
+        assertEquals(DeviceBatType.LITHIUM_ION_3V6, b.getBatteryType());
+        assertEquals(2600, b.getBatteryCapacity());
+        assertEquals(3300, b.getBatteryLowLevel());
+        assertTrue(b.isDynamicLocation());
+        assertTrue(b.isDataEncrypted());
+        assertEquals("building", b.getAttributes().getFirst().getParams().getFirst().getKey());
+
+        // Update body: missing means keep
+        DeviceFamilyUpdateBody u = mapper.readValue("{\"batteryCapacity\":0}", DeviceFamilyUpdateBody.class);
+        assertEquals(0, u.getBatteryCapacity());
+        assertNull(u.getBatteryType());
+        assertNull(u.getBatteryLowLevel());
+        assertNull(u.getDynamicLocation());
+        assertNull(u.getDataEncrypted());
+        assertNull(u.getAttributes());
+
+        // Family defaults and clone
+        DeviceFamily f = DeviceFamily.newDeviceFamily("u", DeviceFamilyScope.PERSONAL, 1);
+        assertEquals(DeviceBatType.UNKNOWN_BATTERY_TYPE, f.getBatteryType());
+        assertTrue(f.getAttributes().isEmpty());
+        f.setBatteryCapacity(1000);
+        f.setDynamicLocation(true);
+        f.getAttributes().add(attr("site", kv("building", "B1")));
+        DeviceFamily c = f.clone();
+        assertEquals(1000, c.getBatteryCapacity());
+        assertTrue(c.isDynamicLocation());
+        c.getAttributes().getFirst().getParams().getFirst().getValues().set(0, "changed");
+        assertEquals("B1", f.getAttributes().getFirst().getParams().getFirst().getValues().getFirst(), "deep copy");
+        // Family loaded from an old document
+        DeviceFamily old = new DeviceFamily();
+        assertEquals(DeviceBatType.UNKNOWN_BATTERY_TYPE, old.getBatteryType());
+        assertNotNull(old.getAttributes());
     }
 
     @Test

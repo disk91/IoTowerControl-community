@@ -24,7 +24,9 @@ import com.disk91.common.tools.Now;
 import com.disk91.common.tools.exceptions.*;
 import com.disk91.devices.api.interfaces.*;
 import com.disk91.devices.interfaces.*;
+import com.disk91.devices.mdb.entities.Device;
 import com.disk91.devices.mdb.entities.DeviceFamily;
+import com.disk91.devices.mdb.entities.sub.DevAttribute;
 import com.disk91.devices.mdb.entities.sub.DevFamilyDecoder;
 import com.disk91.devices.mdb.entities.sub.DevFamilyField;
 import com.disk91.devices.mdb.entities.sub.DevFamilyHierarchy;
@@ -65,7 +67,7 @@ import java.util.List;
  *     user group visible (group hierarchy), god admin sees all
  *  6b. Group default family: public, owned personal and visible shared families accepted, foreign personal,
  *     not visible shared, invalid or unknown ids rejected, on group update and creation
- *  7. Update: owner update, version kept, field encryption chosen when the field is created and locked afterward (boolean refused), device characteristic fields (battery, position), foreign update refused, god admin update allowed
+ *  7. Update: owner update, version kept, field encryption chosen when the field is created and locked afterward (boolean refused), device characteristic fields (battery, position), device defaults (battery, location, encryption, attributes), foreign update refused, god admin update allowed
  *  8. Search and hierarchy navigation: vendor / type / model / version, tags, name, accessible tag list
  *  9. Deletion: foreign refused, owner accepted, not found afterward
  */
@@ -753,6 +755,59 @@ public class DevicesTestsService {
             throw x;
         } catch (Exception x) {
             throw new ITParseException("[devices] characteristic family failed " + x.getMessage());
+        }
+
+        // Device defaults: battery, dynamic location, encryption flag, attributes
+        expectFailure("Negative battery capacity", ITParseException.class, "dev-family-bat-capa-invalid", () -> {
+            DeviceFamilyCreateBody b = validBody("ITC Test Defaults Capacity", DeviceFamilyScope.PERSONAL);
+            b.setBatteryCapacity(-1);
+            deviceFamilyService.createFamily(login, false, false, b, req);
+        });
+        expectFailure("Duplicated attribute type", ITParseException.class, "dev-family-attr-type-dup", () -> {
+            DeviceFamilyCreateBody b = validBody("ITC Test Defaults Attributes", DeviceFamilyScope.PERSONAL);
+            b.setAttributes(new ArrayList<>(List.of(
+                    DevAttribute.newDevAttribute("site", "building", "B1"),
+                    DevAttribute.newDevAttribute("site", "floor", "3"))));
+            deviceFamilyService.createFamily(login, false, false, b, req);
+        });
+        try {
+            DeviceFamilyCreateBody b = validBody("ITC Test Defaults", DeviceFamilyScope.PERSONAL);
+            b.setBatteryType(DeviceBatType.LITHIUM_ION_3V6);
+            b.setBatteryCapacity(2600);
+            b.setBatteryLowLevel(3300);
+            b.setDynamicLocation(true);
+            b.setDataEncrypted(true);
+            b.setAttributes(new ArrayList<>(List.of(DevAttribute.newDevAttribute(" site ", "building", " B1 "))));
+            DeviceFamilyResponseItf r = deviceFamilyService.createFamily(login, false, false, b, req);
+            check(r.getBatteryType() == DeviceBatType.LITHIUM_ION_3V6 && r.getBatteryCapacity() == 2600 && r.getBatteryLowLevel() == 3300
+                    && r.isDynamicLocation() && r.isDataEncrypted(), "Device defaults created");
+            check(r.getAttributes().size() == 1 && r.getAttributes().getFirst().getType().equals("site")
+                    && r.getAttributes().getFirst().getParams().getFirst().getValues().getFirst().equals("B1"), "Family attributes normalized");
+
+            // Partial update: provided values only
+            DeviceFamilyUpdateBody u = new DeviceFamilyUpdateBody();
+            u.setBatteryCapacity(1200);
+            u.setDynamicLocation(false);
+            r = deviceFamilyService.updateFamily(login, false, false, r.getId(), u, req);
+            check(r.getBatteryCapacity() == 1200 && !r.isDynamicLocation() && r.getBatteryLowLevel() == 3300
+                    && r.isDataEncrypted() && r.getAttributes().size() == 1, "Device defaults partial update");
+            u = new DeviceFamilyUpdateBody();
+            u.setAttributes(new ArrayList<>());
+            r = deviceFamilyService.updateFamily(login, false, false, r.getId(), u, req);
+            check(r.getAttributes().isEmpty(), "Family attributes removed");
+
+            // Defaults copied into a device
+            Device dev = Device.newDevice(login);
+            dev.applyFamily(deviceFamilyCache.getFamily(r.getId()));
+            check(r.getId().equals(dev.getFamilyId()) && dev.getBatteryCapacity() == 1200 && dev.getBatteryType() == DeviceBatType.LITHIUM_ION_3V6
+                    && dev.isDataEncrypted() && !dev.isDynamicLocation(), "Device defaults applied to a device");
+
+            deviceFamilyService.deleteFamily(login, false, r.getId(), req);
+            commonTestsService.success("[devices] Defaults family removed");
+        } catch (ITParseException x) {
+            throw x;
+        } catch (Exception x) {
+            throw new ITParseException("[devices] device defaults family failed " + x.getMessage());
         }
         expectFailure("Owner adds a foreign group", ITRightException.class, "dev-family-group-forbidden", () -> {
             DeviceFamilyUpdateBody u = new DeviceFamilyUpdateBody();
