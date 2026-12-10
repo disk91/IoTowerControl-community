@@ -33,15 +33,20 @@ import com.disk91.devices.api.interfaces.*;
 import com.disk91.devices.config.ActionCatalog;
 import com.disk91.devices.config.DevicesConfig;
 import com.disk91.devices.interfaces.DeviceFilter;
+import com.disk91.devices.interfaces.DeviceSort;
 import com.disk91.devices.interfaces.DeviceRole;
 import com.disk91.devices.interfaces.DeviceState;
 import com.disk91.devices.mdb.entities.Device;
+import com.disk91.devices.mdb.entities.DeviceHistory;
 import com.disk91.devices.mdb.entities.sub.DevAttribute;
 import com.disk91.devices.mdb.entities.sub.DevGroupAssociated;
 import com.disk91.devices.mdb.entities.sub.DevHardwareId;
 import com.disk91.devices.mdb.entities.sub.DeviceHistoryReason;
+import com.disk91.devices.mdb.repositories.DevicesHistoryRepository;
 import com.disk91.devices.mdb.repositories.DevicesRepository;
 import com.disk91.devices.mdb.repositories.DevicesRepositoryCustom;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 import com.disk91.users.mdb.entities.User;
 import com.disk91.users.services.UserCommon;
 import com.disk91.users.services.UsersRolesCache;
@@ -74,6 +79,9 @@ public class DeviceManagementService {
     protected DevicesRepository devicesRepository;
 
     @Autowired
+    protected DevicesHistoryRepository devicesHistoryRepository;
+
+    @Autowired
     protected DeviceCache deviceCache;
 
     @Autowired
@@ -96,6 +104,8 @@ public class DeviceManagementService {
 
     protected static final Pattern ID_PATTERN = Pattern.compile("^[0-9a-fA-F]{24}$");
     protected static final Pattern GROUP_PATTERN = Pattern.compile("^[A-Za-z0-9_\\-]{1,64}$");
+    // Virtual (personal) group of a user: user_ followed by the user login (SHA-256, hexadecimal)
+    protected static final Pattern VIRTUAL_GROUP_PATTERN = Pattern.compile("^user_[A-Fa-f0-9]{64}$");
     protected static final Pattern VERSION_PATTERN = Pattern.compile("^[A-Za-z0-9_.+:\\- ]{0,64}$");
     protected static final Pattern TAG_PATTERN = Pattern.compile("^[\\p{L}\\p{N}_.:\\- ]{1,64}$");
     protected static final Pattern ATTRIBUTE_KEY_PATTERN = Pattern.compile("^[A-Za-z0-9_.-]{1,64}$");
@@ -152,12 +162,16 @@ public class DeviceManagementService {
     }
 
     /**
-     * Verify the format of a group shortId
+     * Verify the format of a group shortId, standard group or virtual group of a user (user_ + login)
      * @param groupId - group shortId
      * @throws ITParseException - when invalid
      */
     protected void checkGroupId(String groupId) throws ITParseException {
-        if ( groupId == null || !GROUP_PATTERN.matcher(groupId).matches() ) throw new ITParseException("dev-device-group-invalid");
+        if ( groupId == null ) throw new ITParseException("dev-device-group-invalid");
+        // The virtual group of a user is longer than a standard group shortId, the rights are verified later
+        if ( !GROUP_PATTERN.matcher(groupId).matches() && !VIRTUAL_GROUP_PATTERN.matcher(groupId).matches() ) {
+            throw new ITParseException("dev-device-group-invalid");
+        }
     }
 
     /**
@@ -319,6 +333,17 @@ public class DeviceManagementService {
         e.setMatchingInstances(matching);
         e.setAssociatedGroups(buildGroups(d, access));
         e.setRoles(new ArrayList<>(roles));
+        e.setFirmwareVersion(d.getFirmwareVersion());
+        // Communication ids are never encrypted
+        ArrayList<DevAttribute> com = new ArrayList<>();
+        if ( d.getCommunicationIds() != null ) for ( DevAttribute a : d.getCommunicationIds() ) com.add(a.clone());
+        e.setCommunicationIds(com);
+        try {
+            e.setLocation(d.getLocation(devicesConfig.getDevicesDataEncryptionKey()));
+        } catch (ITParseException x) {
+            log.error("[devices] Unable to decrypt the location of device {}: {}", d.getId(), x.getMessage());
+            e.setLocation(null);
+        }
         return e;
     }
 
@@ -398,6 +423,7 @@ public class DeviceManagementService {
     /**
      * Execute a search and build the page, the instances are collapsed into their master device
      * @param filter - rights and criteria
+     * @param order - sort field and direction
      * @param page - page number
      * @param size - page size, 0 for the default
      * @param requester - login or apikey
@@ -408,6 +434,7 @@ public class DeviceManagementService {
      */
     protected DeviceListResponseItf buildPage(
             DeviceFilter filter,
+            DeviceSort.Order order,
             int page,
             int size,
             String requester,
@@ -418,7 +445,7 @@ public class DeviceManagementService {
         if ( size < 0 || size > devicesConfig.getDevicesDeviceSearchMaxPageSize() ) throw new ITParseException("dev-device-size-invalid");
         if ( size == 0 ) size = devicesConfig.getDevicesDeviceSearchDefaultPageSize();
 
-        DevicesRepositoryCustom.DeviceRootPage rp = devicesRepository.searchDeviceRoots(filter, page, size);
+        DevicesRepositoryCustom.DeviceRootPage rp = devicesRepository.searchDeviceRoots(filter, order, page, size);
 
         // Load the devices to display and compute the rights in parallel, order preserved
         List<DeviceListElementResponseItf> elements = rp.roots().parallelStream()
@@ -456,6 +483,97 @@ public class DeviceManagementService {
     // ================================================================================================================
 
     /**
+     * Parse and verify the sort parameters of a device list
+     * @param sort - name (default), lastSeen, batteryLevel or firmwareVersion
+     * @param order - asc / desc, empty for the default order of the sort
+     * @return the sort and direction
+     * @throws ITParseException - when the sort or the order is unknown
+     */
+    protected DeviceSort.Order parseSort(String sort, String order) throws ITParseException {
+        if ( sort != null && !sort.isBlank() && DeviceSort.fromApiName(sort.trim()) == null ) throw new ITParseException("dev-device-sort-invalid");
+        DeviceSort.Order o = DeviceSort.Order.parse(sort, order);
+        if ( o == null ) throw new ITParseException("dev-device-order-invalid");
+        return o;
+    }
+
+    /**
+     * Verify the requester has the device read role on a group, decided by the users module rights function
+     * @param requester - login or apikey
+     * @param isGodAdmin - requester has ROLE_GOD_ADMIN
+     * @param groupId - group shortId, format already verified
+     * @throws ITRightException - when the requester has no device read role on the group
+     * @throws ITNotFoundException - when the group does not exist
+     */
+    protected void checkGroupRead(String requester, boolean isGodAdmin, String groupId)
+            throws ITRightException, ITNotFoundException {
+        if ( isGodAdmin ) {
+            if ( !deviceAccessService.groupExists(groupId) ) throw new ITNotFoundException("dev-device-group-not-found");
+            return;
+        }
+        try {
+            userCommon.getUserWithRolesAndGroups(
+                    requester,
+                    UsersRolesCache.StandardRoles.ROLE_DEVICE_READ.getRoleName(),
+                    null,
+                    groupId,
+                    true
+            );
+        } catch (ITRightException x) {
+            log.warn("[devices] User {} attempted to list the devices of group {} without the device read role", requester, groupId);
+            throw new ITRightException("dev-device-group-forbidden");
+        } catch (ITNotFoundException x) {
+            throw new ITNotFoundException("dev-device-group-not-found");
+        }
+    }
+
+    /**
+     * Get the id and the name of the first devices of a group, sorted by name or by the requested order, to compose a list, with the total
+     * number of devices of the group. Same content as the group list (default view): instances replaced by their
+     * master device, lost / trashed / deleted devices hidden, sub-groups not included. The requester needs the device
+     * read role on the group (users module rights function).
+     * @param requester - login or apikey
+     * @param isGodAdmin - requester has ROLE_GOD_ADMIN
+     * @param groupId - group shortId
+     * @param max - max number of devices returned, 1 to devices.device.names.max.size
+     * @param sort - name (default), lastSeen, batteryLevel or firmwareVersion
+     * @param order - asc / desc, empty for the default order of the sort
+     * @param req - request for IP tracing
+     * @return the first devices and the total
+     * @throws ITParseException - when a parameter is invalid
+     * @throws ITRightException - when the requester has no device read role on the group
+     * @throws ITNotFoundException - when the group does not exist
+     */
+    public DeviceNameListResponseItf getGroupDeviceNames(
+            String requester,
+            boolean isGodAdmin,
+            String groupId,
+            int max,
+            String sort,
+            String order,
+            HttpServletRequest req
+    ) throws ITParseException, ITRightException, ITNotFoundException {
+
+        checkGroupId(groupId);
+        if ( max < 1 || max > devicesConfig.getDevicesDeviceNamesMaxSize() ) throw new ITParseException("dev-device-max-invalid");
+        DeviceSort.Order o = parseSort(sort, order);
+        getRequester(requester);
+        checkGroupRead(requester, isGodAdmin, groupId);
+
+        DeviceFilter filter = new DeviceFilter(false, Set.of(groupId), null, null, null, null, null, null, false);
+        DevicesRepositoryCustom.DeviceRootPage p = devicesRepository.searchDeviceRoots(filter, o, 0, max);
+
+        DeviceNameListResponseItf r = new DeviceNameListResponseItf();
+        r.setTotal(p.total());
+        for ( DevicesRepositoryCustom.DeviceRoot n : p.roots() ) {
+            DeviceNameResponseItf e = new DeviceNameResponseItf();
+            e.setId(n.rootId());
+            e.setName(n.name());
+            r.getDevices().add(e);
+        }
+        return r;
+    }
+
+    /**
      * Get a page of the devices of a group. The requester needs the device read role on the group (users module
      * rights function). An instance is replaced by its master device, listed once. This is a default view: the
      * lost, trashed and deleted devices are hidden (use the search with states or allStates to get them).
@@ -465,6 +583,8 @@ public class DeviceManagementService {
      * @param page - page number starting at 0
      * @param size - page size, 0 for the default
      * @param includeSubGroups - also list the devices of the sub-groups
+     * @param sort - name (default), lastSeen, batteryLevel or firmwareVersion
+     * @param order - asc / desc, empty for the default order of the sort
      * @param req - request for IP tracing
      * @return the page of devices
      * @throws ITParseException - when a parameter is invalid
@@ -478,29 +598,15 @@ public class DeviceManagementService {
             int page,
             int size,
             boolean includeSubGroups,
+            String sort,
+            String order,
             HttpServletRequest req
     ) throws ITParseException, ITRightException, ITNotFoundException {
 
         checkGroupId(groupId);
-        User user = getRequester(requester);
-        if ( isGodAdmin ) {
-            if ( !deviceAccessService.groupExists(groupId) ) throw new ITNotFoundException("dev-device-group-not-found");
-        } else {
-            try {
-                userCommon.getUserWithRolesAndGroups(
-                        requester,
-                        UsersRolesCache.StandardRoles.ROLE_DEVICE_READ.getRoleName(),
-                        null,
-                        groupId,
-                        true
-                );
-            } catch (ITRightException x) {
-                log.warn("[devices] User {} attempted to list the devices of group {} without the device read role", requester, groupId);
-                throw new ITRightException("dev-device-group-forbidden");
-            } catch (ITNotFoundException x) {
-                throw new ITNotFoundException("dev-device-group-not-found");
-            }
-        }
+        DeviceSort.Order o = parseSort(sort, order);
+        getRequester(requester);
+        checkGroupRead(requester, isGodAdmin, groupId);
 
         // Each sub-group is verified by the users module, the read role on the head group does not imply it
         DeviceAccessService.UserDeviceAccess access = deviceAccessService.getUserAccess(requester, isGodAdmin);
@@ -508,7 +614,7 @@ public class DeviceManagementService {
                 ? deviceAccessService.expandGroupWithRole(access, groupId, DeviceRole.READ)
                 : Set.of(groupId);
         DeviceFilter filter = new DeviceFilter(false, groups, null, null, null, null, null, null, false);
-        return buildPage(filter, page, size, requester, isGodAdmin, access);
+        return buildPage(filter, o, page, size, requester, isGodAdmin, access);
     }
 
     /**
@@ -571,6 +677,8 @@ public class DeviceManagementService {
             }
         }
 
+        DeviceSort.Order sortOrder = parseSort(body.getSort(), body.getOrder());
+
         // Groups to search into
         DeviceAccessService.UserDeviceAccess access = deviceAccessService.getUserAccess(requester, isGodAdmin);
         String groupId = trimOrNull(body.getGroupId());
@@ -604,7 +712,7 @@ public class DeviceManagementService {
         DeviceFilter filter = new DeviceFilter(
                 allAccess, groups, name, anyId, attrKey, attrValue, states, tags, body.isAllStates()
         );
-        return buildPage(filter, body.getPage(), body.getSize(), requester, isGodAdmin, access);
+        return buildPage(filter, sortOrder, body.getPage(), body.getSize(), requester, isGodAdmin, access);
     }
 
     private static String trimOrNull(String s) {
@@ -640,6 +748,57 @@ public class DeviceManagementService {
             throw new ITRightException("dev-device-forbidden");
         }
         return buildResponse(d, roles, access);
+    }
+
+    /**
+     * Get the modification history of a device, the most recent first: who, when and why. The rights are the device
+     * read rights (any device role on one of the device groups, decided by the users module, or a readable instance
+     * for a master device). The history of a deleted device stays readable.
+     * @param requester - login or apikey
+     * @param isGodAdmin - requester has ROLE_GOD_ADMIN
+     * @param id - device id
+     * @param page - page number starting at 0
+     * @param size - page size, 0 for the default
+     * @param req - request for IP tracing
+     * @return the page of history entries
+     * @throws ITParseException - when a parameter is invalid
+     * @throws ITRightException - when the requester has no access to the device
+     * @throws ITNotFoundException - when the device does not exist
+     */
+    public DeviceHistoryResponseItf getDeviceHistory(
+            String requester,
+            boolean isGodAdmin,
+            String id,
+            int page,
+            int size,
+            HttpServletRequest req
+    ) throws ITParseException, ITRightException, ITNotFoundException {
+        checkDeviceId(id);
+        if ( page < 0 ) throw new ITParseException("dev-device-page-invalid");
+        if ( size < 0 || size > devicesConfig.getDevicesDeviceSearchMaxPageSize() ) throw new ITParseException("dev-device-size-invalid");
+        if ( size == 0 ) size = devicesConfig.getDevicesDeviceSearchDefaultPageSize();
+
+        User user = getRequester(requester);
+        Device d = loadDevice(id);
+        DeviceAccessService.UserDeviceAccess access = deviceAccessService.getUserAccess(requester, isGodAdmin);
+        if ( getReadRoles(access, d, null).isEmpty() ) {
+            log.warn("[devices] User {} attempted to read the history of device {} without access", requester, id);
+            throw new ITRightException("dev-device-forbidden");
+        }
+
+        // Only who / when / why are read from the snapshots
+        List<DeviceHistory> entries = devicesHistoryRepository.findHistoryEntriesByDevId(
+                d.getId(),
+                PageRequest.of(page, size, Sort.by(Sort.Order.desc("dateMs"), Sort.Order.desc("_id")))
+        );
+        DeviceHistoryResponseItf r = new DeviceHistoryResponseItf();
+        for ( DeviceHistory h : entries ) {
+            r.getEntries().add(DeviceHistoryEntryResponseItf.build(h, user.getLogin()));
+        }
+        r.setPage(page);
+        r.setSize(size);
+        r.setTotal(devicesHistoryRepository.countDeviceHistoriesByDevId(d.getId()));
+        return r;
     }
 
     // ================================================================================================================

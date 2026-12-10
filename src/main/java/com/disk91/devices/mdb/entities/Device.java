@@ -186,6 +186,9 @@ public class Device implements CloneableObject<Device> {
     protected long creationOnMs;
     // user login of the updater
     protected String updatedBy;
+
+    // updatedBy value prefix for the automatic updates (network synchronization...), followed by the source name
+    public static final String SYSTEM_UPDATER_PREFIX = "system:";
     // date of update in MS since epoch
     protected long updatedOnMs;
 

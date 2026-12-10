@@ -21,6 +21,7 @@
 package com.disk91.devices.mdb.repositories;
 
 import com.disk91.devices.interfaces.DeviceFilter;
+import com.disk91.devices.interfaces.DeviceSort;
 import com.disk91.devices.interfaces.DeviceState;
 import com.disk91.devices.mdb.entities.Device;
 import org.bson.Document;
@@ -36,6 +37,7 @@ import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.regex.Pattern;
 
@@ -95,9 +97,30 @@ public class DevicesRepositoryCustomImpl implements DevicesRepositoryCustom {
         return s != null && !s.isEmpty();
     }
 
+    // Fields of the devices used to display and sort a list, read from the matching devices and the master devices
+    private static final List<String> LIST_FIELDS = List.of("name", "lastSeenDateMs", "batteryLevel", "firmwareVersion");
+
+    /**
+     * Expression true when the sort value is missing: never seen, unknown battery, no firmware version or no name
+     * @param sort - sort field
+     * @return the aggregation expression
+     */
+    private static Document missingValue(DeviceSort sort) {
+        String f = "$" + sort.getField();
+        return switch ( sort ) {
+            case LAST_SEEN, BATTERY_LEVEL -> new Document("$lte", Arrays.asList(new Document("$ifNull", Arrays.asList(f, 0)), 0));
+            case NAME, FIRMWARE_VERSION -> new Document("$eq", Arrays.asList(new Document("$ifNull", Arrays.asList(f, "")), ""));
+        };
+    }
+
     @Override
-    public DeviceRootPage searchDeviceRoots(DeviceFilter filter, int page, int size) {
-        // The display id is the master device id for an instance, the device id otherwise
+    public DeviceRootPage searchDeviceRoots(DeviceFilter filter, DeviceSort.Order sortOrder, int page, int size) {
+        final DeviceSort.Order order = ( sortOrder != null ) ? sortOrder : DeviceSort.Order.DEFAULT;
+
+        // Only the fields needed, the display id is the master device id for an instance
+        Document projection = new Document("instanceOfId", 1);
+        for ( String f : LIST_FIELDS ) projection.append(f, 1);
+        AggregationOperation project = ctx -> new Document("$project", projection);
         AggregationOperation addRoot = ctx -> new Document("$addFields", new Document("rootId",
                 new Document("$cond", List.of(
                         new Document("$gt", List.of(new Document("$ifNull", List.of("$instanceOfId", "")), "")),
@@ -105,24 +128,54 @@ public class DevicesRepositoryCustomImpl implements DevicesRepositoryCustom {
                         new Document("$toString", "$_id")
                 ))
         ));
-        AggregationOperation sortByName = ctx -> new Document("$sort", new Document("name", 1).append("_id", 1));
-        AggregationOperation groupByRoot = ctx -> new Document("$group", new Document("_id", "$rootId")
-                .append("name", new Document("$first", "$name"))
+        Document group = new Document("_id", "$rootId")
                 .append("members", new Document("$push", new Document("$toString", "$_id")))
-        );
+                .append("instance", new Document("$max", new Document("$ne", List.of("$rootId", new Document("$toString", "$_id")))));
+        for ( String f : LIST_FIELDS ) group.append(f, new Document("$first", "$" + f));
+        AggregationOperation groupByRoot = ctx -> new Document("$group", group);
+
+        // The values of a master device are read only for the entries coming from instances, the join is on the _id
+        // index (MongoDB 5+ localField / foreignField with pipeline); without master device the instance values stay
+        Document rootValues = new Document();
+        for ( String f : LIST_FIELDS ) {
+            rootValues.append(f, new Document("$cond", Arrays.asList(
+                    new Document("$gt", Arrays.asList(new Document("$size", "$root"), 0)),
+                    new Document("$arrayElemAt", Arrays.asList("$root." + f, 0)),
+                    "$" + f
+            )));
+        }
+        Document rootProjection = new Document();
+        for ( String f : LIST_FIELDS ) rootProjection.append(f, 1);
         AggregationOperation facet = ctx -> new Document("$facet", new Document()
                 .append("total", List.of(new Document("$count", "n")))
                 .append("page", List.of(
-                        new Document("$sort", new Document("name", 1).append("_id", 1)),
+                        new Document("$addFields", new Document("rootObjId", new Document("$cond", Arrays.asList(
+                                "$instance",
+                                new Document("$convert", new Document("input", "$_id").append("to", "objectId")
+                                        .append("onError", null).append("onNull", null)),
+                                null
+                        )))),
+                        new Document("$lookup", new Document("from", "devices")
+                                .append("localField", "rootObjId")
+                                .append("foreignField", "_id")
+                                .append("pipeline", List.of(new Document("$project", rootProjection)))
+                                .append("as", "root")),
+                        new Document("$addFields", rootValues),
+                        new Document("$addFields", new Document("sortMissing", missingValue(order.sort()))),
+                        new Document("$sort", new Document("sortMissing", 1)
+                                .append(order.sort().getField(), order.ascending() ? 1 : -1)
+                                .append("name", 1)
+                                .append("_id", 1)),
                         new Document("$skip", (long) page * size),
-                        new Document("$limit", size)
+                        new Document("$limit", size),
+                        new Document("$project", new Document("members", 1).append("name", 1))
                 ))
         );
         TypedAggregation<Device> agg = Aggregation.newAggregation(
                 Device.class,
                 Aggregation.match(buildCriteria(filter)),
+                project,
                 addRoot,
-                sortByName,
                 groupByRoot,
                 facet
         ).withOptions(AggregationOptions.builder().allowDiskUse(true).build());
@@ -136,7 +189,8 @@ public class DevicesRepositoryCustomImpl implements DevicesRepositoryCustom {
             List<Document> p = result.getList("page", Document.class);
             if ( p != null ) {
                 for ( Document d : p ) {
-                    roots.add(new DeviceRoot(d.getString("_id"), d.getList("members", String.class)));
+                    String name = d.getString("name");
+                    roots.add(new DeviceRoot(d.getString("_id"), d.getList("members", String.class), ( name != null ) ? name : ""));
                 }
             }
         }

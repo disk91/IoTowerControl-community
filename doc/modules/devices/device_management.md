@@ -24,6 +24,11 @@ groups or ACLs (`DeviceAccessService` only wraps the users module functions):
   imply it (the users module rules may exclude a sub-group);
 - the answers are memorized during a request only (`UserDeviceAccess`), never between requests.
 
+**Virtual (personal) group**: every group parameter (`groupId` of the lists and of the search, groups added / removed,
+billing group) accepts the virtual group of a user, `user_` followed by the user login (64 hexadecimal characters,
+69 characters in all, longer than a standard group shortId). It is resolved by the groups module and the rights are
+decided by the users module like any group: the owner of the virtual group gets its global device roles on it.
+
 | Role | Allows |
 |---|---|
 | `ROLE_DEVICE_READ` | View the device. Required to list the devices of a group. |
@@ -45,8 +50,10 @@ groups or ACLs (`DeviceAccessService` only wraps the users module functions):
 | Method | Path | Role | Description |
 |---|---|---|---|
 | GET | `/group/{groupId}?page=&size=&subGroups=` | READ on the group | Page of the devices of a group (default view) |
+| GET | `/group/{groupId}/names?max=` | READ on the group | Id and name of the first `max` devices of a group, sorted by name, with the total |
 | POST | `/search` | any device role | Search in all the accessible groups or in one group |
 | GET | `/{id}` | any device role | Device detail |
+| GET | `/{id}/history?page=&size=` | any device role | Modification history: who, when, why (most recent first) |
 | PUT | `/{id}` | ADMIN | Technical configuration update |
 | PUT | `/{id}/publicid` | ADMIN | Generate a new public id |
 | PUT | `/{id}/groups` | ADMIN + group admin | Add / remove associated groups |
@@ -54,8 +61,16 @@ groups or ACLs (`DeviceAccessService` only wraps the users module functions):
 
 ### List and search
 
-- Results are sorted by name, paginated (`page` from 0, `size` default `devices.device.search.default.page.size`, max
+- Results are paginated (`page` from 0, `size` default `devices.device.search.default.page.size`, max
   `devices.device.search.max.page.size`), `total` counts all the pages.
+- Sort (`DeviceSort`), query parameters `sort` / `order` of the group list and of the light name list, body fields
+  `sort` / `order` of the search:
+  - `sort`: `name` (default), `lastSeen` (`lastSeenDateMs`), `batteryLevel`, `firmwareVersion`; `order`: `asc` /
+    `desc` (case insensitive). Without `order`, `lastSeen` is sorted most recent first, the others ascending;
+  - the sort applies on the displayed device: the values of the master device for an entry coming from instances;
+  - the devices without value (never seen, battery level 0 = unknown, no firmware version, no name) are always at the
+    end, whatever the order; equal values are sorted by name then id;
+  - `firmwareVersion` is compared as a text; errors `dev-device-sort-invalid`, `dev-device-order-invalid`.
 - A device with an `instanceOfId` is replaced by its master device, listed once even when several instances match
   (`matchingInstances` gives the number of matching devices collapsed in the entry). The collapse is done by a MongoDB
   aggregation so the pagination stays exact.
@@ -63,12 +78,18 @@ groups or ACLs (`DeviceAccessService` only wraps the users module functions):
   always, the search when no state is given. Any device can be found with the advanced filters of the search:
   - `states` given: exactly these states are searched, hidden ones included (e.g. `["LOST"]`);
   - no `states` and `allStates: true`: all the states.
+- Light name list (`/group/{groupId}/names?max=`), to compose a list (selector, picker): `{ total, devices: [ { id,
+  name } ] }`. Same content as the group list (default view, sub-groups not included): instances replaced by their
+  master device (id and name of the master device), hidden states excluded, sorted by name or by the requested `sort` / `order`. `max` is required, from 1
+  to `devices.device.names.max.size` (`dev-device-max-invalid`); `total` is the number of devices of the group and can
+  be greater than the list size. Only the id and the name are read from the database.
 - Search criteria (combined with AND): `groupId` (+ `includeSubGroups`), part of the `name` (case insensitive),
   `anyId` (exact value of the id, public id, hardware id, near field id, customer id, onboarding id, data stream id or
   communication id), `attributeKey` + optional `attributeValue` (exact, clear values only: use `clear_` / `chide_`
   keys for searchable values), `states` (one of), `tags` (all).
-- The list entries contain the summary of the device, the family name, the associated groups limited to the groups of
-  the requester and the requester roles.
+- The list entries contain the summary of the device (including `firmwareVersion`), the family name, the
+  communication ids (`communicationIds`, never encrypted), the location (`location`, decrypted, see below), the
+  associated groups limited to the groups of the requester and the requester roles.
 
 ### Detail
 
@@ -76,6 +97,21 @@ Never returned: `dataEncryptionKey`, `billingPeriodStartMs`, `billingPeriodEndMs
 Encrypted data (location, attributes) are returned decrypted, the `hide_` / `chide_` attribute values are obfuscated
 (`********`) without the WRITE role. The associated groups and the billing group are limited to the groups the
 requester belongs to (directly or through a parent group). The family name is returned with the family id.
+
+The communication ids (`communicationIds`) are returned in the detail and in the list entries; they are never
+encrypted (they identify the device at the data reception and can be searched).
+
+**Location (`location`, detail and list entries)**:
+
+- the field is always present: a device that has never been located has a `location` object with `locationMs` 0,
+  latitude / longitude 0 and `hexLocation` null; a client must test `locationMs > 0`, never the coordinates;
+- it is returned decrypted (`Device.getLocation(devicesKey)`): for an encrypted device the coordinates come from the
+  encrypted H3 cell (resolution 15, center of the cell), the floor and the referential are decrypted;
+- it is `null` only when the decryption fails (encrypted device with a missing or changed server key, wrong device
+  key): an error `[devices] Unable to decrypt the location of device ...` is logged and the rest of the device is
+  returned;
+- with `dynamicLocation` the location is updated from the device data (`locationMs` = date of the last position),
+  otherwise it is the static location set by the update.
 
 ### Update (device admin)
 
@@ -121,6 +157,25 @@ The history keeps a copy of the device for each change (`DEVICE_UPDATE`, `DEVICE
 a device keeps at least one group (`dev-device-groups-last`), at most `devices.device.groups.max` groups. The requester
 can lose its access to the device with a removal: the response then contains no role.
 
+### Modification history
+
+`GET /{id}/history?page=&size=` returns the modifications of the device, the most recent first, paginated like the
+lists (`size` 0 = default, max `devices.device.search.max.page.size`): `{ entries, page, size, total }`, each entry
+being `{ dateMs, updatedBy, self, system, reason }`.
+
+- Rights: the device read rights (any device role on one of the device groups, or a readable instance for a master
+  device), decided by the users module. The history of a deleted device stays readable.
+- `updatedBy` is the login of the user who made the change, or `system:<source>` for an automatic update (the
+  LoRaWAN Chirpstack drivers write `system:chirpstack-v4` / `system:helium-chirpstack-v4` when they synchronize the
+  device information); `self` is true when the requester made the change, `system` for an automatic update. The
+  identity (email) of the other users is not returned.
+- `reason` is a `DeviceHistoryReason`: `DEVICE_UPDATE` (update, public id), `DEVICE_COMMUNICATION_CHANGE`,
+  `DEVICE_GROUP_CHANGE`, `DEVICE_DELETION`, `DEVICE_DISASSOCIATION`, `NO_REASON`.
+- An entry is written by each modification saved with a reason (`DeviceCache.saveDevice(device, reason)`); it is a
+  full snapshot of the device after the change, only who / when / why are read and returned. Index
+  `devid_date` (`devId`, `dateMs` desc) on `devices_history`; the old `id_date` index, defined on a wrong field, can
+  be dropped.
+
 ### Logical deletion (danger zone)
 
 The device gets the `DELETED` state (`devStateDateMs` updated). It is hidden from the default lists, it is no more
@@ -137,6 +192,7 @@ of the device cache).
 ```
 devices.device.search.default.page.size=${DEVICES_DEVICE_SEARCH_DEFAULT_PAGE_SIZE:50}
 devices.device.search.max.page.size=${DEVICES_DEVICE_SEARCH_MAX_PAGE_SIZE:200}
+devices.device.names.max.size=${DEVICES_DEVICE_NAMES_MAX_SIZE:1000}
 devices.device.groups.max=${DEVICES_DEVICE_GROUPS_MAX:32}
 devices.device.hardwareids.max=${DEVICES_DEVICE_HARDWAREIDS_MAX:16}
 devices.device.id.max.length=${DEVICES_DEVICE_ID_MAX_LENGTH:128}

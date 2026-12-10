@@ -21,6 +21,7 @@
 package com.disk91.devices.mdb.repositories;
 
 import com.disk91.devices.interfaces.DeviceFilter;
+import com.disk91.devices.interfaces.DeviceSort;
 import com.disk91.devices.mdb.entities.Device;
 
 import java.util.List;
@@ -31,8 +32,9 @@ public interface DevicesRepositoryCustom {
      * A device to display: the master device (instanceOfId target) or the device itself when it is not an instance
      * @param rootId - id of the device to display
      * @param matchedIds - ids of the devices matching the filter collapsed in this entry
+     * @param name - name of the device to display
      */
-    record DeviceRoot(String rootId, List<String> matchedIds) {}
+    record DeviceRoot(String rootId, List<String> matchedIds, String name) {}
 
     /**
      * A page of devices to display
@@ -43,13 +45,15 @@ public interface DevicesRepositoryCustom {
 
     /**
      * Search the devices matching the filter and collapse the instances (devices with an instanceOfId) into their
-     * master device, so a master device is listed once even when several of its instances match. Sorted by name.
+     * master device, so a master device is listed once even when several of its instances match. The sort applies on
+     * the values of the displayed device (the master device for an instance), the devices without value at the end.
      * @param filter - rights and criteria
+     * @param order - sort field and direction
      * @param page - page number starting at 0
      * @param size - page size
      * @return the page of entries to display
      */
-    DeviceRootPage searchDeviceRoots(DeviceFilter filter, int page, int size);
+    DeviceRootPage searchDeviceRoots(DeviceFilter filter, DeviceSort.Order order, int page, int size);
 
     /**
      * Search the devices matching the filter, sorted by name

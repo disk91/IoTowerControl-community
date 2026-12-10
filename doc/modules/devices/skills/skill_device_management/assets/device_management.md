@@ -56,6 +56,9 @@ export interface DeviceListElement {
   matchingInstances: number;
   associatedGroups: DeviceGroup[];
   roles: DeviceRole[];
+  firmwareVersion?: string;
+  communicationIds: DevAttribute[];    // never encrypted
+  location: DevLocation | null;        // decrypted; locationMs 0 = no location, null = can't be decrypted
 }
 
 export interface DeviceListResponse {
@@ -63,6 +66,13 @@ export interface DeviceListResponse {
   page: number;
   size: number;
   total: number;
+}
+
+// Light list to compose a selector: first devices of a group sorted by name
+export interface DeviceName { id: string; name: string }
+export interface DeviceNameListResponse {
+  total: number;            // devices of the group, can be greater than devices.length
+  devices: DeviceName[];
 }
 
 export interface DeviceResponse {
@@ -110,6 +120,23 @@ export interface DeviceResponse {
   roles: DeviceRole[];
 }
 
+// Sort of the device lists, devices without value always at the end
+export type DeviceSort = 'name' | 'lastSeen' | 'batteryLevel' | 'firmwareVersion';
+export type SortOrder = 'asc' | 'desc';
+export interface ListSort { sort?: DeviceSort; order?: SortOrder }
+
+// Modification history
+export type DeviceHistoryReason = 'NO_REASON' | 'DEVICE_DISASSOCIATION' | 'DEVICE_UPDATE' | 'DEVICE_GROUP_CHANGE'
+  | 'DEVICE_DELETION' | 'DEVICE_COMMUNICATION_CHANGE';
+export interface DeviceHistoryEntry {
+  dateMs: number;
+  updatedBy: string;        // login, or 'system:<source>' for an automatic update
+  self: boolean;            // made by the requester
+  system: boolean;          // automatic update
+  reason: DeviceHistoryReason;
+}
+export interface DeviceHistoryResponse { entries: DeviceHistoryEntry[]; page: number; size: number; total: number }
+
 export interface DeviceSearchBody {
   groupId?: string;
   includeSubGroups?: boolean;
@@ -122,6 +149,8 @@ export interface DeviceSearchBody {
   allStates?: boolean;      // without states: also the LOST, TRASHED, DELETED devices
   page?: number;
   size?: number;            // 0 = default
+  sort?: DeviceSort;        // default 'name'
+  order?: SortOrder;        // default 'desc' for 'lastSeen', 'asc' otherwise
 }
 
 export interface DeviceLocationBody {
@@ -182,8 +211,11 @@ export function useDeviceApi() {
   const api = useApi();
   return {
     // Default view: the LOST, TRASHED and DELETED devices are never returned
-    listGroup: (groupId: string, page = 0, size = 0, subGroups = false) =>
-      api.get<DeviceListResponse>(`${BASE}/group/${encodeURIComponent(groupId)}`, { params: { page, size, subGroups } }),
+    // Light list (id + name), max from 1 to 1000
+    listGroupNames: (groupId: string, max: number, s: ListSort = {}) =>
+      api.get<DeviceNameListResponse>(`${BASE}/group/${encodeURIComponent(groupId)}/names`, { params: { max, ...s } }),
+    listGroup: (groupId: string, page = 0, size = 0, subGroups = false, s: ListSort = {}) =>
+      api.get<DeviceListResponse>(`${BASE}/group/${encodeURIComponent(groupId)}`, { params: { page, size, subGroups, ...s } }),
     search: (body: DeviceSearchBody) => api.post<DeviceListResponse>(`${BASE}/search`, body),
     get: (id: string) => api.get<DeviceResponse>(`${BASE}/${encodeURIComponent(id)}`),
     update: (id: string, body: DeviceUpdateBody) => api.put<DeviceResponse>(`${BASE}/${encodeURIComponent(id)}`, body),
@@ -191,6 +223,8 @@ export function useDeviceApi() {
     updateGroups: (id: string, body: DeviceGroupsUpdateBody) =>
       api.put<DeviceResponse>(`${BASE}/${encodeURIComponent(id)}/groups`, body),
     remove: (id: string) => api.delete<{ status: string; message: string }>(`${BASE}/${encodeURIComponent(id)}`),
+    history: (id: string, page = 0, size = 0) =>
+      api.get<DeviceHistoryResponse>(`${BASE}/${encodeURIComponent(id)}/history`, { params: { page, size } }),
     // Address resolution, billed and rate limited: call it on explicit user action only
     geocode: (address: string, language?: string) =>
       api.post<AddressGeocodingResponse>('/common/1.0/geocoding/address', { address, language }),
@@ -210,7 +244,9 @@ export function loadDevices(groupId: string | null, filters: DeviceSearchBody, p
   const api = useDeviceApi();
   const hasFilter = !!(filters.name || filters.anyId || filters.attributeKey || filters.states?.length
     || filters.tags?.length || filters.allStates);
-  if (groupId && !hasFilter) return api.listGroup(groupId, page, size, !!filters.includeSubGroups);
+  if (groupId && !hasFilter) {
+    return api.listGroup(groupId, page, size, !!filters.includeSubGroups, { sort: filters.sort, order: filters.order });
+  }
   // allStates is meaningless with explicit states
   const body = { ...filters, allStates: filters.states?.length ? false : !!filters.allStates };
   return api.search({ ...body, groupId: groupId ?? undefined, page, size });
@@ -302,12 +338,24 @@ export const BATTERY_TYPE_LABELS: Record<DeviceBatType, string> = {
   UNKNOWN_BATTERY_TYPE: 'dev-family-ui-bat-type-unknown_battery_type',
 };
 
+// Color from the known low level of the device: red <= low, orange <= low + 10 %, green above;
+// without low level the percentage decides (red <= 10 %, orange <= 20 %); grey without measure
+export type BatteryLevel = 'unknown' | 'low' | 'warning' | 'ok';
 export function batteryStatus(d: { batteryLevel: number; batteryPercent: number; batteryLowLevel: number }) {
-  const low = d.batteryLowLevel > 0 && d.batteryLevel > 0 && d.batteryLevel <= d.batteryLowLevel;
-  if (d.batteryPercent >= 0) return { text: `${d.batteryPercent} %`, low };
-  if (d.batteryLevel > 0) return { text: `${d.batteryLevel} mV`, low };
-  return { text: '-', low: false };
+  const hasMv = d.batteryLevel > 0;
+  const hasPct = d.batteryPercent >= 0;
+  let level: BatteryLevel = 'unknown';
+  if (hasMv && d.batteryLowLevel > 0) {
+    level = d.batteryLevel <= d.batteryLowLevel ? 'low' : d.batteryLevel <= d.batteryLowLevel * 1.1 ? 'warning' : 'ok';
+  } else if (hasPct) {
+    level = d.batteryPercent <= 10 ? 'low' : d.batteryPercent <= 20 ? 'warning' : 'ok';
+  } else if (hasMv) {
+    level = 'ok';
+  }
+  const text = hasPct ? `${d.batteryPercent} %` : hasMv ? `${d.batteryLevel} mV` : '-';
+  return { text, level, low: level === 'low' };
 }
+export const BATTERY_COLOR: Record<BatteryLevel, string> = { unknown: 'neutral', low: 'error', warning: 'warning', ok: 'success' };
 ```
 
 ### Attributes
@@ -329,6 +377,14 @@ export function attributeKeyRules(key: string) {
 
 // A hidden value the user can't read: keep it locked in the editor and send it back unchanged
 export const isObfuscated = (kv: KeyValues) => kv.values.length === 1 && kv.values[0] === HIDDEN_VALUE;
+
+// Communication ids displayed in the group table / overview: only the values stored in clear
+export const isProtectedValue = (v: string) => v === HIDDEN_VALUE || v.startsWith(ENCRYPTED_PREFIX);
+export function clearCommunicationIds(ids: DevAttribute[] | undefined) {
+  return (ids ?? []).flatMap((a) => a.params.flatMap((kv) => kv.values
+    .filter((v) => v && !isProtectedValue(v))
+    .map((value) => ({ label: `${a.type}/${kv.key}`, value }))));
+}
 ```
 
 ### Location
@@ -397,40 +453,93 @@ export async function searchAddress(address: string, language: string, state: { 
 }
 ```
 
-### Map (Google Maps JavaScript API)
+### Map (Leaflet, configurable tiles)
 
-The map uses a front-end Google key, restricted to the site domain, used only for the display. The address resolution
-always goes through `POST /common/1.0/geocoding/address`.
+Leaflet with a tile provider chosen in the front-end configuration: OpenStreetMap (default, no key), Google through
+the Map Tiles API (key restricted to the site domain), or a custom tile URL. The key is used only for the display; the
+address resolution always goes through `POST /common/1.0/geocoding/address`.
 
 ```ts
-// nuxt.config.ts: runtimeConfig: { public: { googleMapsKey: '' } }  (env NUXT_PUBLIC_GOOGLE_MAPS_KEY)
-import { setOptions, importLibrary } from '@googlemaps/js-api-loader';
+// nuxt.config.ts runtimeConfig.public (env NUXT_PUBLIC_MAP_*):
+//   MAP_PROVIDER: 'osm' | 'google' | 'custom', MAP_API_KEY: '', MAP_TILE_URL: '', MAP_ATTRIBUTION: ''
+import L from 'leaflet';
+import 'leaflet/dist/leaflet.css';
 
-export async function createDeviceMap(el: HTMLElement, f: LocationForm, editable: boolean,
-                                      onPlace: (lat: number, lng: number) => void) {
-  setOptions({ key: useRuntimeConfig().public.googleMapsKey as string, v: 'weekly' });
-  const { Map, Circle } = await importLibrary('maps') as google.maps.MapsLibrary;
-  const { Marker } = await importLibrary('marker') as google.maps.MarkerLibrary;
-  const has = Number.isFinite(f.latitude) && Number.isFinite(f.longitude);
-  const center = has ? { lat: f.latitude, lng: f.longitude } : { lat: 46.6, lng: 2.4 }; // default area
-  const map = new Map(el, { center, zoom: has ? 18 : 5, mapTypeControl: true, streetViewControl: false });
-  const marker = new Marker({ map, position: has ? center : null, draggable: editable });
-  const circle = new Circle({ map, center, radius: f.accuracy || 0, visible: has, strokeWeight: 1, fillOpacity: 0.1 });
-  if (editable) {
-    // Click or drag: manual placement (accuracy set to MANUAL_PLACEMENT_ACCURACY_M by applyMapPlacement)
-    map.addListener('click', (e: google.maps.MapMouseEvent) => e.latLng && onPlace(e.latLng.lat(), e.latLng.lng()));
-    marker.addListener('dragend', () => { const p = marker.getPosition(); if (p) onPlace(p.lat(), p.lng()); });
+export async function tileLayer(cfg: { MAP_PROVIDER: string; MAP_API_KEY: string; MAP_TILE_URL: string; MAP_ATTRIBUTION: string }, lang = 'en-US') {
+  const key = encodeURIComponent(cfg.MAP_API_KEY || '');
+  if (cfg.MAP_PROVIDER === 'google' && key) {
+    try {
+      // Map Tiles API: a session, then the 2D tiles
+      const s = await $fetch<{ session: string }>(`https://tile.googleapis.com/v1/createSession?key=${key}`, {
+        method: 'POST', body: { mapType: 'roadmap', language: lang, region: lang.slice(3) },
+      });
+      return L.tileLayer(`https://tile.googleapis.com/v1/2dtiles/{z}/{x}/{y}?session=${s.session}&key=${key}`,
+        { maxZoom: 22, attribution: 'Map data &copy; Google' });
+    } catch { /* fallback on OpenStreetMap */ }
   }
-  // Call it after each change of the form (candidate chosen, placement, manual input)
-  return (form: LocationForm) => {
-    if (!Number.isFinite(form.latitude) || !Number.isFinite(form.longitude)) return;
-    const p = { lat: form.latitude, lng: form.longitude };
-    marker.setPosition(p);
-    circle.setCenter(p);
-    circle.setRadius(form.accuracy || 0);
-    circle.setVisible(true);
-    map.panTo(p);
-  };
+  if (cfg.MAP_PROVIDER === 'custom' && cfg.MAP_TILE_URL) {
+    return L.tileLayer(cfg.MAP_TILE_URL.replace('{key}', key), { maxZoom: 22, attribution: cfg.MAP_ATTRIBUTION });
+  }
+  return L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+    { maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' });
+}
+
+// Group map: circle markers (fast with 500 points), click selects, the selected one is enlarged and panned to.
+// Device location editor: one draggable marker (divIcon), click on the map or drag = manual placement
+// (accuracy set to MANUAL_PLACEMENT_ACCURACY_M by applyMapPlacement), accuracy circle drawn with L.circle.
+// Resolve the theme colors with getComputedStyle (SVG attributes don't accept CSS var()).
+```
+
+### Group page loading
+
+```ts
+const MAP_MAX = 500;          // devices drawn on the group map
+const MAP_PAGE_SIZE = 200;    // backend max page size (devices.device.search.max.page.size)
+
+// Number of devices of the group
+const total = (await api.listGroupNames(groupId, 1)).total;
+
+// Recently active devices: most recent first, never seen devices are at the end
+const recent = (await api.search({ groupId, sort: 'lastSeen', page: 0, size: 5 }))
+  .devices.filter((d) => d.lastSeenDateMs > 0);
+
+// Map: first 500 devices of the group by pages of 200
+const all: DeviceListElement[] = [];
+for (let page = 0; all.length < MAP_MAX; page++) {
+  const r = await api.listGroup(groupId, page, MAP_PAGE_SIZE);
+  all.push(...r.devices);
+  if (r.devices.length === 0 || all.length >= r.total) break;
+}
+const markers = all.slice(0, MAP_MAX).filter((d) => d.location && d.location.locationMs > 0);
+```
+
+### Sort of the group table
+
+```ts
+// Sortable headers of the group table and the sort they request
+export const SORTABLE_COLUMNS: Record<string, DeviceSort> = {
+  name: 'name', lastSeen: 'lastSeen', battery: 'batteryLevel', firmware: 'firmwareVersion',
+};
+
+// Click on a header: same column toggles the order, another column starts with its default order
+export function nextSort(current: ListSort, clicked: DeviceSort): ListSort {
+  const def: SortOrder = clicked === 'lastSeen' ? 'desc' : 'asc';
+  if ((current.sort ?? 'name') !== clicked) return { sort: clicked, order: def };
+  const cur = current.order ?? def;
+  return { sort: clicked, order: cur === 'asc' ? 'desc' : 'asc' };
+}
+```
+
+### History
+
+```ts
+export const historyReasonLabel = (r: DeviceHistoryReason) => `dev-history-reason-${r.toLowerCase()}`;
+
+// Label key and tooltip of the "By" column, the login hash of another user is never displayed
+export function historyAuthor(e: DeviceHistoryEntry): { label: string; tooltip?: string } {
+  if (e.self) return { label: 'dev-device-ui-history-you' };
+  if (e.system) return { label: 'dev-device-ui-history-system', tooltip: e.updatedBy.replace(/^system:/, '') };
+  return { label: 'dev-device-ui-history-user' };
 }
 ```
 
@@ -580,10 +689,10 @@ async function save(tabFields: (keyof DeviceUpdateBody)[]) {
 
 async function removeDevice() {
   // Confirmation: the user types the device name
-  const typed = await promptText(t('dev-device-ui-delete-confirm', { name: original.value.name }));
-  if (typed !== original.value.name) return;
-  const r = await useDeviceApi().remove(original.value.id);
-  toast.add({ title: t(r.message), color: 'success' });
-  await navigateTo('/devices');
+const typed = await promptText(t('dev-device-ui-delete-confirm', { name: original.value.name }));
+if (typed !== original.value.name) return;
+const r = await useDeviceApi().remove(original.value.id);
+toast.add({ title: t(r.message), color: 'success' });
+await navigateTo('/devices');
 }
 ```

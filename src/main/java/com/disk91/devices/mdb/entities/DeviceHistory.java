@@ -36,7 +36,8 @@ import java.util.ArrayList;
 
 @Document(collection = "devices_history")
 @CompoundIndexes({
-        @CompoundIndex(name = "id_date", def = "{'deviId': 'hashed', 'dateMs': 1}"),
+        // The previous "id_date" index was defined on a wrong field (deviId), it can be dropped from the databases
+        @CompoundIndex(name = "devid_date", def = "{'devId': 1, 'dateMs': -1}"),
 })
 public class DeviceHistory extends Device {
 

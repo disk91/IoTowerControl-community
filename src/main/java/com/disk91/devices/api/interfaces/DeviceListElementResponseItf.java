@@ -21,6 +21,8 @@
 package com.disk91.devices.api.interfaces;
 
 import com.disk91.devices.interfaces.DeviceRole;
+import com.disk91.devices.mdb.entities.sub.DevAttribute;
+import com.disk91.devices.mdb.entities.sub.DevLocation;
 import com.disk91.devices.interfaces.DeviceState;
 import java.util.List;
 import io.swagger.v3.oas.annotations.media.ArraySchema;
@@ -151,6 +153,22 @@ public class DeviceListElementResponseItf {
 
     @ArraySchema(schema = @Schema(implementation = DeviceRole.class), arraySchema = @Schema(description = "Roles of the requester on the device: READ display, WRITE load data, ADMIN technical configuration, CONFIG functional configuration requests", requiredMode = Schema.RequiredMode.REQUIRED))
     protected List<DeviceRole> roles = new ArrayList<>();
+
+    @Schema(
+            description = "Firmware version",
+            example = "1.2.0",
+            requiredMode = Schema.RequiredMode.NOT_REQUIRED
+    )
+    protected String firmwareVersion;
+
+    @ArraySchema(schema = @Schema(implementation = DevAttribute.class), arraySchema = @Schema(description = "Communication identifiers (never encrypted)", requiredMode = Schema.RequiredMode.NOT_REQUIRED))
+    protected List<DevAttribute> communicationIds = new ArrayList<>();
+
+    @Schema(
+            description = "Last location, decrypted; locationMs 0 when the device has no location, null when it can't be decrypted",
+            requiredMode = Schema.RequiredMode.NOT_REQUIRED
+    )
+    protected DevLocation location;
 
 
     // ==========================
@@ -298,6 +316,30 @@ public class DeviceListElementResponseItf {
 
     public void setAssociatedGroups(List<DeviceGroupResponseItf> associatedGroups) {
         this.associatedGroups = associatedGroups;
+    }
+
+    public String getFirmwareVersion() {
+        return firmwareVersion;
+    }
+
+    public void setFirmwareVersion(String firmwareVersion) {
+        this.firmwareVersion = firmwareVersion;
+    }
+
+    public List<DevAttribute> getCommunicationIds() {
+        return communicationIds;
+    }
+
+    public void setCommunicationIds(List<DevAttribute> communicationIds) {
+        this.communicationIds = communicationIds;
+    }
+
+    public DevLocation getLocation() {
+        return location;
+    }
+
+    public void setLocation(DevLocation location) {
+        this.location = location;
     }
 
     public List<DeviceRole> getRoles() {

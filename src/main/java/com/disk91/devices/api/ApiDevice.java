@@ -67,7 +67,8 @@ public class ApiDevice {
             summary = "Get a page of the devices of a group",
             description = "The requester needs the device read role on the group (directly, through a parent group or an ACL). " +
                     "A device having an instanceOfId is replaced by its master device, listed once. Default view: the LOST, " +
-                    "TRASHED and DELETED devices are hidden (use the search to get them). Each entry gives the roles of the requester on the device. Sorted by name.",
+                    "TRASHED and DELETED devices are hidden (use the search to get them). Sort: name (default), lastSeen (most " +
+                    "recent first), batteryLevel, firmwareVersion, order asc / desc. Each entry gives the roles of the requester on the device. Sorted by name.",
             responses = {
                     @ApiResponse(responseCode = "200", description = "Page of devices",
                             content = @Content(schema = @Schema(implementation = DeviceListResponseItf.class))),
@@ -88,7 +89,9 @@ public class ApiDevice {
             @Parameter(description = "Group shortId", required = true) @PathVariable String groupId,
             @Parameter(description = "Page number starting at 0") @RequestParam(value = "page", required = false, defaultValue = "0") int page,
             @Parameter(description = "Page size, 0 for the default") @RequestParam(value = "size", required = false, defaultValue = "0") int size,
-            @Parameter(description = "Include the sub-groups devices") @RequestParam(value = "subGroups", required = false, defaultValue = "false") boolean subGroups
+            @Parameter(description = "Include the sub-groups devices") @RequestParam(value = "subGroups", required = false, defaultValue = "false") boolean subGroups,
+            @Parameter(description = "Sort: name (default), lastSeen, batteryLevel, firmwareVersion") @RequestParam(value = "sort", required = false) String sort,
+            @Parameter(description = "Order: asc / desc, default desc for lastSeen and asc otherwise") @RequestParam(value = "order", required = false) String order
     ) {
         try {
             DeviceListResponseItf r = deviceManagementService.getGroupDevices(
@@ -98,6 +101,111 @@ public class ApiDevice {
                     page,
                     size,
                     subGroups,
+                    sort,
+                    order,
+                    request
+            );
+            return new ResponseEntity<>(r, HttpStatus.OK);
+        } catch (ITParseException x) {
+            return new ResponseEntity<>(ActionResult.BADREQUEST(x.getMessage()), HttpStatus.BAD_REQUEST);
+        } catch (ITRightException x) {
+            return new ResponseEntity<>(ActionResult.FORBIDDEN(x.getMessage()), HttpStatus.FORBIDDEN);
+        } catch (ITNotFoundException x) {
+            return new ResponseEntity<>(ActionResult.NOTFOUND(x.getMessage()), HttpStatus.NOT_FOUND);
+        }
+    }
+
+    /**
+     * Get the first devices names of a group
+     *
+     * Light list (id and name) to compose a list, sorted by name, with the total number of devices of the group.
+     */
+    @Operation(
+            summary = "Get the first devices names of a group",
+            description = "Returns the id and the name of at most max devices of the group, sorted by name, and the total " +
+                    "number of devices of the group (sort and order optional, as the group list). Same content as the group list (default view): instances replaced by " +
+                    "their master device, LOST, TRASHED and DELETED devices hidden, sub-groups not included. " +
+                    "The requester needs the device read role on the group.",
+            responses = {
+                    @ApiResponse(responseCode = "200", description = "Devices names and total",
+                            content = @Content(schema = @Schema(implementation = DeviceNameListResponseItf.class))),
+                    @ApiResponse(responseCode = "400", description = "Parse Error", content = @Content(schema = @Schema(implementation = ActionResult.class))),
+                    @ApiResponse(responseCode = "403", description = "Forbidden", content = @Content(schema = @Schema(implementation = ActionResult.class))),
+                    @ApiResponse(responseCode = "404", description = "Group not found", content = @Content(schema = @Schema(implementation = ActionResult.class))),
+            }
+    )
+    @RequestMapping(
+            value = "/group/{groupId}/names",
+            produces = "application/json",
+            method = RequestMethod.GET
+    )
+    @PreAuthorize("hasRole('ROLE_LOGIN_COMPLETE')")
+    // ----------------------------------------------------------------------
+    public ResponseEntity<?> getGroupDeviceNames(
+            HttpServletRequest request,
+            @Parameter(description = "Group shortId", required = true) @PathVariable String groupId,
+            @Parameter(description = "Max number of devices returned (1 to devices.device.names.max.size)", required = true) @RequestParam(value = "max", required = false, defaultValue = "0") int max,
+            @Parameter(description = "Sort: name (default), lastSeen, batteryLevel, firmwareVersion") @RequestParam(value = "sort", required = false) String sort,
+            @Parameter(description = "Order: asc / desc, default desc for lastSeen and asc otherwise") @RequestParam(value = "order", required = false) String order
+    ) {
+        try {
+            DeviceNameListResponseItf r = deviceManagementService.getGroupDeviceNames(
+                    request.getUserPrincipal().getName(),
+                    request.isUserInRole("ROLE_GOD_ADMIN"),
+                    groupId,
+                    max,
+                    sort,
+                    order,
+                    request
+            );
+            return new ResponseEntity<>(r, HttpStatus.OK);
+        } catch (ITParseException x) {
+            return new ResponseEntity<>(ActionResult.BADREQUEST(x.getMessage()), HttpStatus.BAD_REQUEST);
+        } catch (ITRightException x) {
+            return new ResponseEntity<>(ActionResult.FORBIDDEN(x.getMessage()), HttpStatus.FORBIDDEN);
+        } catch (ITNotFoundException x) {
+            return new ResponseEntity<>(ActionResult.NOTFOUND(x.getMessage()), HttpStatus.NOT_FOUND);
+        }
+    }
+
+    /**
+     * Get the modification history of a device
+     *
+     * Who, when and why, the most recent first. Same rights as the device detail.
+     */
+    @Operation(
+            summary = "Get the modification history of a device",
+            description = "Returns a page of the modifications of the device, the most recent first: date, login of the " +
+                    "user (or system:<source> for an automatic update) and reason. Same rights as the device detail: any " +
+                    "device role on one of the device groups. The history of a deleted device stays readable.",
+            responses = {
+                    @ApiResponse(responseCode = "200", description = "Page of history entries",
+                            content = @Content(schema = @Schema(implementation = DeviceHistoryResponseItf.class))),
+                    @ApiResponse(responseCode = "400", description = "Parse Error", content = @Content(schema = @Schema(implementation = ActionResult.class))),
+                    @ApiResponse(responseCode = "403", description = "Forbidden", content = @Content(schema = @Schema(implementation = ActionResult.class))),
+                    @ApiResponse(responseCode = "404", description = "Device not found", content = @Content(schema = @Schema(implementation = ActionResult.class))),
+            }
+    )
+    @RequestMapping(
+            value = "/{id}/history",
+            produces = "application/json",
+            method = RequestMethod.GET
+    )
+    @PreAuthorize("hasRole('ROLE_LOGIN_COMPLETE')")
+    // ----------------------------------------------------------------------
+    public ResponseEntity<?> getDeviceHistory(
+            HttpServletRequest request,
+            @Parameter(description = "Device id", required = true) @PathVariable String id,
+            @Parameter(description = "Page number starting at 0") @RequestParam(value = "page", required = false, defaultValue = "0") int page,
+            @Parameter(description = "Page size, 0 for the default") @RequestParam(value = "size", required = false, defaultValue = "0") int size
+    ) {
+        try {
+            DeviceHistoryResponseItf r = deviceManagementService.getDeviceHistory(
+                    request.getUserPrincipal().getName(),
+                    request.isUserInRole("ROLE_GOD_ADMIN"),
+                    id,
+                    page,
+                    size,
                     request
             );
             return new ResponseEntity<>(r, HttpStatus.OK);

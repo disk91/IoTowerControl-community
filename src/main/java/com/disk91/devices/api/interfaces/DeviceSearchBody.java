@@ -86,6 +86,21 @@ public class DeviceSearchBody {
     protected boolean allStates;
 
     @Schema(
+            description = "Sort: name (default), lastSeen, batteryLevel, firmwareVersion. Applies on the displayed device " +
+                    "(the master device for an instance); devices without value are always at the end",
+            example = "lastSeen",
+            requiredMode = Schema.RequiredMode.NOT_REQUIRED
+    )
+    protected String sort;
+
+    @Schema(
+            description = "Order: asc or desc; default desc for lastSeen (most recent first), asc otherwise",
+            example = "desc",
+            requiredMode = Schema.RequiredMode.NOT_REQUIRED
+    )
+    protected String order;
+
+    @Schema(
             description = "Page number starting at 0",
             example = "0",
             requiredMode = Schema.RequiredMode.NOT_REQUIRED
@@ -165,6 +180,22 @@ public class DeviceSearchBody {
 
     public void setTags(List<String> tags) {
         this.tags = tags;
+    }
+
+    public String getSort() {
+        return sort;
+    }
+
+    public void setSort(String sort) {
+        this.sort = sort;
+    }
+
+    public String getOrder() {
+        return order;
+    }
+
+    public void setOrder(String order) {
+        this.order = order;
     }
 
     public boolean isAllStates() {

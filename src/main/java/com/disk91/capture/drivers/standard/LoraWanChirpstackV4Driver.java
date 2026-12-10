@@ -251,7 +251,10 @@ public class LoraWanChirpstackV4Driver extends AbstractProtocol {
 
                 d.setLastMetadataVerificationMs(Now.NowUtcMs());
                 if (updated) {
-                    // save the device with history reason as the configuration changed, we saves the previous values
+                    // save the device with history reason as the configuration changed, the history entry is the
+                    // new state, marked as an automatic update
+                    d.setUpdatedBy(Device.SYSTEM_UPDATER_PREFIX + "chirpstack-v4");
+                    d.setUpdatedOnMs(Now.NowUtcMs());
                     devicesNwkCache.saveDevice(d, DeviceHistoryReason.DEVICE_UPDATE);
                 } else {
                     // no need to flush the NwkCache as this is just an id cache, not impacted by the change

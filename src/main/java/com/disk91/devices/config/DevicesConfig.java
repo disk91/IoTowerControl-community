@@ -240,6 +240,13 @@ public class DevicesConfig {
         return devicesDeviceSearchMaxPageSize;
     }
 
+    // Max number of devices returned by the light name list of a group
+    @Value("${devices.device.names.max.size:1000}")
+    protected int devicesDeviceNamesMaxSize;
+    public int getDevicesDeviceNamesMaxSize() {
+        return devicesDeviceNamesMaxSize;
+    }
+
     // Max number of groups a device can be associated with
     @Value("${devices.device.groups.max:32}")
     protected int devicesDeviceGroupsMax;

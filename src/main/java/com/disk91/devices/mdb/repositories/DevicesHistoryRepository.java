@@ -22,7 +22,9 @@ package com.disk91.devices.mdb.repositories;
 
 import com.disk91.devices.mdb.entities.Device;
 import com.disk91.devices.mdb.entities.DeviceHistory;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.mongodb.repository.MongoRepository;
+import org.springframework.data.mongodb.repository.Query;
 import org.springframework.stereotype.Repository;
 
 import java.util.List;
@@ -37,4 +39,21 @@ public interface DevicesHistoryRepository extends MongoRepository<DeviceHistory,
          * @return the history entries
          */
         public List<DeviceHistory> findDeviceHistoriesByDevId(String devId);
+
+        /**
+         * Get a page of the history entries of a device, only who / when / why are read (the entries are full device
+         * snapshots), the order is given by the pageable
+         * @param devId - device id
+         * @param pageable - page, size and sort
+         * @return the entries of the page
+         */
+        @Query(value = "{ 'devId': ?0 }", fields = "{ 'devId': 1, 'dateMs': 1, 'reason': 1, 'updatedBy': 1 }")
+        public List<DeviceHistory> findHistoryEntriesByDevId(String devId, Pageable pageable);
+
+        /**
+         * Count the history entries of a device
+         * @param devId - device id
+         * @return the number of entries
+         */
+        public long countDeviceHistoriesByDevId(String devId);
 }

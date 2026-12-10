@@ -32,6 +32,7 @@ import com.disk91.common.interfaces.KeyValues;
 import com.disk91.common.services.GoogleAddressGeocodingService;
 import com.disk91.devices.config.DevicesConfig;
 import com.disk91.devices.mdb.entities.sub.DevAttribute;
+import com.disk91.devices.mdb.entities.sub.DeviceHistoryReason;
 import com.disk91.devices.mdb.entities.sub.DevGroupAssociated;
 import com.disk91.devices.mdb.repositories.DevicesHistoryRepository;
 import com.disk91.devices.mdb.repositories.DevicesRepository;
@@ -61,7 +62,9 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Functional tests of the device family management, executed when common.test.enabled is true.
@@ -1015,6 +1018,19 @@ public class DevicesTestsService {
         return null;
     }
 
+    /**
+     * Ids of the devices of a group list with a sort, in the returned order
+     * @param groupId - group shortId
+     * @param sort - sort value
+     * @param order - order value, null for the default
+     * @return the ids
+     * @throws Exception - when the list fails
+     */
+    private List<String> groupIds(String groupId, String sort, String order) throws Exception {
+        return deviceManagementService.getGroupDevices(UsersTestsService.testNormalUserLogin, false, groupId, 0, 0, false, sort, order, null)
+                .getDevices().stream().map(DeviceListElementResponseItf::getId).toList();
+    }
+
     protected static boolean listContains(DeviceListResponseItf l, String id) {
         return l.getDevices().stream().anyMatch(e -> e.getId().equals(id));
     }
@@ -1060,7 +1076,7 @@ public class DevicesTestsService {
 
         // ---- Group list rights: device read role required (the test user only has device admin)
         expectFailure("Group list without device read role", ITRightException.class, "dev-device-group-forbidden", () ->
-            deviceManagementService.getGroupDevices(login, false, owned, 0, 0, false, req)
+            deviceManagementService.getGroupDevices(login, false, owned, 0, 0, false, null, null, req)
         );
         try {
             User u = userCache.getUser(login);
@@ -1070,18 +1086,18 @@ public class DevicesTestsService {
             throw new ITParseException("[devices] test user not found");
         }
         expectFailure("Foreign group list", ITRightException.class, "dev-device-group-forbidden", () ->
-            deviceManagementService.getGroupDevices(login, false, foreign, 0, 0, false, req)
+            deviceManagementService.getGroupDevices(login, false, foreign, 0, 0, false, null, null, req)
         );
         expectFailure("Unknown group list", ITNotFoundException.class, "dev-device-group-not-found", () ->
-            deviceManagementService.getGroupDevices(login, false, "itc-unknown-group-0000", 0, 0, false, req)
+            deviceManagementService.getGroupDevices(login, false, "itc-unknown-group-0000", 0, 0, false, null, null, req)
         );
         expectFailure("Invalid group id", ITParseException.class, "dev-device-group-invalid", () ->
-            deviceManagementService.getGroupDevices(login, false, "{\"$ne\":1}", 0, 0, false, req)
+            deviceManagementService.getGroupDevices(login, false, "{\"$ne\":1}", 0, 0, false, null, null, req)
         );
 
         try {
             // ---- Group list, instances collapsed into the master device
-            DeviceListResponseItf l = deviceManagementService.getGroupDevices(login, false, owned, 0, 0, false, req);
+            DeviceListResponseItf l = deviceManagementService.getGroupDevices(login, false, owned, 0, 0, false, null, null, req);
             check(l.getTotal() == 3 && listContains(l, alphaId) && listContains(l, betaId) && listContains(l, masterId), "Group list with master device instead of instance");
             check(!listContains(l, i1.getId()) && !listContains(l, foreignId), "Instance and foreign device not listed");
             DeviceListElementResponseItf m = listEntry(l, masterId);
@@ -1090,11 +1106,75 @@ public class DevicesTestsService {
             check(a.getRoles().contains(DeviceRole.ADMIN) && a.getRoles().contains(DeviceRole.READ) && !a.getRoles().contains(DeviceRole.WRITE), "Device roles in list");
             check(a.getAssociatedGroups().size() == 1 && a.getAssociatedGroups().getFirst().getGroupId().equals(owned), "Associated groups in list");
 
-            l = deviceManagementService.getGroupDevices(login, false, owned, 0, 0, true, req);
+            l = deviceManagementService.getGroupDevices(login, false, owned, 0, 0, true, null, null, req);
             check(l.getTotal() == 3 && listEntry(l, masterId).getMatchingInstances() == 2, "Sub-groups: master device listed once");
-            l = deviceManagementService.getGroupDevices(login, false, owned, 0, 2, false, req);
+            l = deviceManagementService.getGroupDevices(login, false, owned, 0, 2, false, null, null, req);
             check(l.getTotal() == 3 && l.getDevices().size() == 2 && l.getSize() == 2, "Group list pagination");
-            l = deviceManagementService.getGroupDevices(login, false, owned, 1, 2, false, req);
+            l = deviceManagementService.getGroupDevices(login, false, owned, 1, 2, false, null, null, req);
+
+            // ---- Light name list of a group: same content as the group list, sorted by name, limited
+            DeviceListResponseItf full = deviceManagementService.getGroupDevices(login, false, owned, 0, 0, false, null, null, req);
+            DeviceNameListResponseItf names = deviceManagementService.getGroupDeviceNames(login, false, owned, 1, null, null, req);
+            check(names.getTotal() == full.getTotal() && names.getDevices().size() == 1, "Name list limited with the total of the group");
+            names = deviceManagementService.getGroupDeviceNames(login, false, owned, 100, null, null, req);
+            check(names.getDevices().size() == full.getDevices().size(), "Name list complete with a large max");
+            boolean sorted = true;
+            for ( int k = 1 ; k < names.getDevices().size() ; k++ ) {
+                if ( names.getDevices().get(k - 1).getName().compareTo(names.getDevices().get(k).getName()) > 0 ) sorted = false;
+            }
+            check(sorted, "Name list sorted by name");
+            check(names.getDevices().stream().map(DeviceNameResponseItf::getId).toList()
+                    .equals(full.getDevices().stream().map(DeviceListElementResponseItf::getId).toList()), "Name list ids match the group list");
+            check(names.getDevices().stream().anyMatch(n -> n.getId().equals(masterId) && n.getName().equals(TEST_DEVICE_PREFIX + "master"))
+                    && names.getDevices().stream().noneMatch(n -> n.getName().endsWith("instance-1")), "Name list: instance replaced by its master device name");
+
+            // ---- Sorts: values of the displayed device (master device for an instance), missing values at the end
+            Map<String, Object[]> saved = new HashMap<>();
+            Object[][] values = {
+                    { alphaId, 3_000L, 3600, "2.0" },
+                    { betaId, 0L, 0, null },
+                    { masterId, 5_000L, 3000, "1.0" },
+                    { i1.getId(), 9_999L, 4200, "9.9" }      // ignored, the master values are used
+            };
+            for ( Object[] v : values ) {
+                Device dv = devicesRepository.findOneDeviceById((String) v[0]);
+                saved.put(dv.getId(), new Object[]{ dv.getLastSeenDateMs(), dv.getBatteryLevel(), dv.getFirmwareVersion() });
+                dv.setLastSeenDateMs((Long) v[1]);
+                dv.setBatteryLevel((Integer) v[2]);
+                dv.setFirmwareVersion((String) v[3]);
+                devicesRepository.save(dv);
+                deviceCache.flushDevice(dv.getId());
+            }
+            try {
+                check(groupIds(owned, "lastSeen", null).equals(List.of(masterId, alphaId, betaId)), "Sort lastSeen, most recent first by default");
+                check(groupIds(owned, "lastSeen", "asc").equals(List.of(alphaId, masterId, betaId)), "Sort lastSeen asc, never seen at the end");
+                check(groupIds(owned, "batteryLevel", null).equals(List.of(masterId, alphaId, betaId)), "Sort batteryLevel, unknown at the end");
+                check(groupIds(owned, "firmwareVersion", "desc").equals(List.of(alphaId, masterId, betaId)), "Sort firmwareVersion desc, missing at the end");
+                check(groupIds(owned, "name", null).equals(List.of(alphaId, betaId, masterId)), "Sort by name");
+                DeviceNameListResponseItf ln = deviceManagementService.getGroupDeviceNames(login, false, owned, 1, "lastSeen", null, req);
+                check(ln.getDevices().size() == 1 && ln.getDevices().getFirst().getId().equals(masterId), "Name list sorted by lastSeen");
+                DeviceSearchBody sbs = new DeviceSearchBody();
+                sbs.setGroupId(owned);
+                sbs.setSort("batteryLevel");
+                sbs.setOrder("DESC");
+                check(deviceManagementService.searchDevices(login, false, sbs, req).getDevices().stream()
+                        .map(DeviceListElementResponseItf::getId).toList().equals(List.of(alphaId, masterId, betaId)), "Search sorted by batteryLevel desc");
+
+                // List elements carry the communication ids, the location and the firmware version
+                DeviceListElementResponseItf ea = listEntry(deviceManagementService.getGroupDevices(login, false, owned, 0, 0, false, null, null, req), alphaId);
+                check("2.0".equals(ea.getFirmwareVersion()) && ea.getLocation() != null
+                        && ea.getCommunicationIds().stream().anyMatch(c -> c.getParams().stream().anyMatch(k -> k.getValues().contains("ITCDEVEUI00000001"))),
+                        "List element with communication ids, location and firmware version");
+            } finally {
+                for ( Map.Entry<String, Object[]> e : saved.entrySet() ) {
+                    Device dv = devicesRepository.findOneDeviceById(e.getKey());
+                    dv.setLastSeenDateMs((Long) e.getValue()[0]);
+                    dv.setBatteryLevel((Integer) e.getValue()[1]);
+                    dv.setFirmwareVersion((String) e.getValue()[2]);
+                    devicesRepository.save(dv);
+                    deviceCache.flushDevice(dv.getId());
+                }
+            }
             check(l.getDevices().size() == 1, "Group list second page");
 
             // ---- Cross-group search
@@ -1134,6 +1214,7 @@ public class DevicesTestsService {
         } catch (ITParseException x) {
             throw x;
         } catch (Exception x) {
+            log.error("[devices] device list tests failed", x);
             throw new ITParseException("[devices] device list tests failed " + x.getMessage());
         }
         expectFailure("Search in a foreign group", ITRightException.class, "dev-device-group-forbidden", () -> {
@@ -1228,6 +1309,21 @@ public class DevicesTestsService {
             b.setLocation(lb);
             deviceManagementService.updateDevice(login, false, alphaId, b, req);
         });
+        expectFailure("Unknown sort", ITParseException.class, "dev-device-sort-invalid", () ->
+            deviceManagementService.getGroupDevices(login, false, owned, 0, 0, false, "battery", null, req)
+        );
+        expectFailure("Unknown order", ITParseException.class, "dev-device-order-invalid", () ->
+            deviceManagementService.getGroupDeviceNames(login, false, owned, 10, "name", "up", req)
+        );
+        expectFailure("Name list without max", ITParseException.class, "dev-device-max-invalid", () ->
+            deviceManagementService.getGroupDeviceNames(login, false, owned, 0, null, null, req)
+        );
+        expectFailure("Name list over max", ITParseException.class, "dev-device-max-invalid", () ->
+            deviceManagementService.getGroupDeviceNames(login, false, owned, devicesConfig.getDevicesDeviceNamesMaxSize() + 1, null, null, req)
+        );
+        expectFailure("Name list of a foreign group", ITRightException.class, "dev-device-group-forbidden", () ->
+            deviceManagementService.getGroupDeviceNames(login, false, foreign, 10, null, null, req)
+        );
         expectFailure("Script in location referential", ITHackerException.class, "dev-device-suspicious-input", () -> {
             DeviceUpdateBody b = new DeviceUpdateBody();
             b.setDynamicLocation(false);
@@ -1398,7 +1494,7 @@ public class DevicesTestsService {
             b.setRemove(new ArrayList<>(List.of(owned)));
             r = deviceManagementService.updateDeviceGroups(login, false, betaId, b, req);
             check(r.getAssociatedGroups().size() == 1 && r.getAssociatedGroups().getFirst().getGroupId().equals(sub), "Group removed");
-            DeviceListResponseItf l = deviceManagementService.getGroupDevices(login, false, owned, 0, 0, false, req);
+            DeviceListResponseItf l = deviceManagementService.getGroupDevices(login, false, owned, 0, 0, false, null, null, req);
             check(!listContains(l, betaId), "Device no more in the removed group");
 
             // ---- Public id
@@ -1409,7 +1505,7 @@ public class DevicesTestsService {
             // ---- Logical deletion
             deviceManagementService.deleteDevice(login, false, betaId, req);
             check(devicesRepository.findOneDeviceById(betaId).getDevState() == DeviceState.DELETED, "Device logically deleted");
-            l = deviceManagementService.getGroupDevices(login, false, sub, 0, 0, false, req);
+            l = deviceManagementService.getGroupDevices(login, false, sub, 0, 0, false, null, null, req);
             check(!listContains(l, betaId), "Deleted device hidden by default");
             DeviceSearchBody sb = new DeviceSearchBody();
             sb.setGroupId(sub);
@@ -1426,7 +1522,7 @@ public class DevicesTestsService {
             lost.setDevState(DeviceState.LOST);
             devicesRepository.save(lost);
             try {
-                check(!listContains(deviceManagementService.getGroupDevices(login, false, owned, 0, 0, false, req), alphaId), "Lost device hidden from the group list");
+                check(!listContains(deviceManagementService.getGroupDevices(login, false, owned, 0, 0, false, null, null, req), alphaId), "Lost device hidden from the group list");
                 DeviceSearchBody lb = new DeviceSearchBody();
                 lb.setName(TEST_DEVICE_PREFIX);
                 check(!listContains(deviceManagementService.searchDevices(login, false, lb, req), alphaId), "Lost device hidden from the default search");
@@ -1455,6 +1551,68 @@ public class DevicesTestsService {
         );
 
         check(!devicesHistoryRepository.findDeviceHistoriesByDevId(alphaId).isEmpty(), "Device history saved on update");
+
+        // ---- Modification history API: who / when / why, most recent first, device read rights
+        try {
+            DeviceHistoryResponseItf h = deviceManagementService.getDeviceHistory(login, false, alphaId, 0, 0, req);
+            check(!h.getEntries().isEmpty() && h.getTotal() == devicesHistoryRepository.countDeviceHistoriesByDevId(alphaId), "History of the device with its total");
+            boolean ordered = true;
+            for ( int k = 1 ; k < h.getEntries().size() ; k++ ) {
+                if ( h.getEntries().get(k - 1).getDateMs() < h.getEntries().get(k).getDateMs() ) ordered = false;
+            }
+            check(ordered, "History sorted from the most recent");
+            DeviceHistoryEntryResponseItf last = h.getEntries().getFirst();
+            check(last.isSelf() && !last.isSystem() && last.getDateMs() > 0
+                    && last.getUpdatedBy().equals(login)
+                    && ( last.getReason() == DeviceHistoryReason.DEVICE_UPDATE || last.getReason() == DeviceHistoryReason.DEVICE_COMMUNICATION_CHANGE ),
+                    "History entry gives who, when and why");
+            check(deviceManagementService.getDeviceHistory(login, false, alphaId, 0, 1, req).getEntries().size() == 1, "History paginated");
+            DeviceHistoryResponseItf hb = deviceManagementService.getDeviceHistory(login, false, betaId, 0, 0, req);
+            check(hb.getEntries().getFirst().getReason() == DeviceHistoryReason.DEVICE_DELETION
+                    && hb.getEntries().stream().anyMatch(e -> e.getReason() == DeviceHistoryReason.DEVICE_GROUP_CHANGE),
+                    "History of a deleted device readable with the group change and the deletion");
+        } catch (ITParseException x) {
+            throw x;
+        } catch (Exception x) {
+            log.error("[devices] device history tests failed", x);
+            throw new ITParseException("[devices] device history tests failed " + x.getMessage());
+        }
+        expectFailure("History of a foreign device", ITRightException.class, "dev-device-forbidden", () ->
+            deviceManagementService.getDeviceHistory(login, false, foreignId, 0, 0, req)
+        );
+        expectFailure("History with an invalid id", ITParseException.class, "dev-device-invalid-id", () ->
+            deviceManagementService.getDeviceHistory(login, false, "{\"$ne\":1}", 0, 0, req)
+        );
+        expectFailure("History with an invalid size", ITParseException.class, "dev-device-size-invalid", () ->
+            deviceManagementService.getDeviceHistory(login, false, alphaId, 0, devicesConfig.getDevicesDeviceSearchMaxPageSize() + 1, req)
+        );
+
+        // ---- Virtual (personal) group of the user: user_ + login, longer than a standard group shortId
+        final String virtual = "user_" + login;
+        Device personal = testDevice("personal", login, virtual, DeviceState.OPEN);
+        try {
+            DeviceNameListResponseItf vn = deviceManagementService.getGroupDeviceNames(login, false, virtual, 10, null, null, req);
+            check(vn.getTotal() == 1 && vn.getDevices().getFirst().getId().equals(personal.getId()), "Name list of the user virtual group");
+            check(listContains(deviceManagementService.getGroupDevices(login, false, virtual, 0, 0, false, null, null, req), personal.getId()),
+                    "Device list of the user virtual group");
+            DeviceSearchBody vs = new DeviceSearchBody();
+            vs.setGroupId(virtual);
+            check(listContains(deviceManagementService.searchDevices(login, false, vs, req), personal.getId()), "Search in the user virtual group");
+            DeviceResponseItf vd = deviceManagementService.getDevice(login, false, personal.getId(), req);
+            check(vd.getRoles().contains(DeviceRole.READ) && vd.getAssociatedGroups().stream().anyMatch(g -> g.getGroupId().equals(virtual)),
+                    "Device of the virtual group readable with its group");
+        } catch (ITParseException x) {
+            throw x;
+        } catch (Exception x) {
+            log.error("[devices] virtual group tests failed", x);
+            throw new ITParseException("[devices] virtual group tests failed " + x.getMessage());
+        } finally {
+            devicesRepository.delete(personal);
+            deviceCache.flushDevice(personal.getId());
+        }
+        expectFailure("Virtual group of an unknown user", ITNotFoundException.class, "dev-device-group-not-found", () ->
+            deviceManagementService.getGroupDevices(login, false, "user_" + "0".repeat(64), 0, 0, false, null, null, req)
+        );
         // ---- Address geocoding (common service), never calls Google in the tests: input checks and configuration
         expectFailure("Geocoding without address", ITParseException.class, "common-geoc-address-required", () ->
             googleAddressGeocodingService.geocodeAddress(login, new AddressGeocodingBody(), req)

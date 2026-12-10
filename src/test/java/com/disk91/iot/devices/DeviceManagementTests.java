@@ -21,15 +21,21 @@ package com.disk91.iot.devices;
 
 import com.disk91.common.interfaces.KeyValues;
 import com.disk91.common.tools.exceptions.ITParseException;
+import com.disk91.devices.api.interfaces.DeviceHistoryEntryResponseItf;
+import com.disk91.devices.api.interfaces.DeviceListElementResponseItf;
 import com.disk91.devices.api.interfaces.DeviceResponseItf;
 import com.disk91.devices.interfaces.DeviceFilter;
 import com.disk91.devices.interfaces.DeviceRole;
+import com.disk91.devices.interfaces.DeviceSort;
 import com.disk91.devices.interfaces.DeviceState;
 import com.disk91.devices.mdb.entities.Device;
+import com.disk91.devices.mdb.entities.DeviceHistory;
+import com.disk91.devices.mdb.entities.sub.DeviceHistoryReason;
 import com.disk91.devices.mdb.entities.sub.DevAttribute;
 import com.disk91.devices.mdb.entities.sub.DevLocation;
 import com.disk91.devices.mdb.repositories.DevicesRepositoryCustomImpl;
 import com.disk91.devices.services.DeviceAccessService;
+import com.disk91.devices.services.DeviceManagementService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 
@@ -273,6 +279,83 @@ public class DeviceManagementTests {
     }
 
     @Test
+    public void testHistoryEntry() {
+        Device d = Device.newDevice("user");
+        d.setUpdatedBy("user-login");
+        DeviceHistory h = DeviceHistory.getDeviceHistory(d, DeviceHistoryReason.DEVICE_GROUP_CHANGE);
+        DeviceHistoryEntryResponseItf e = DeviceHistoryEntryResponseItf.build(h, "user-login");
+        assertEquals("user-login", e.getUpdatedBy());
+        assertEquals(DeviceHistoryReason.DEVICE_GROUP_CHANGE, e.getReason());
+        assertTrue(e.isSelf());
+        assertFalse(e.isSystem());
+        assertTrue(e.getDateMs() > 0);
+        assertFalse(DeviceHistoryEntryResponseItf.build(h, "other-login").isSelf());
+
+        // Automatic update
+        d.setUpdatedBy(Device.SYSTEM_UPDATER_PREFIX + "chirpstack-v4");
+        e = DeviceHistoryEntryResponseItf.build(DeviceHistory.getDeviceHistory(d, DeviceHistoryReason.DEVICE_UPDATE), "user-login");
+        assertTrue(e.isSystem());
+        assertFalse(e.isSelf());
+
+        // Missing values
+        DeviceHistory empty = new DeviceHistory();
+        e = DeviceHistoryEntryResponseItf.build(empty, "user-login");
+        assertEquals("", e.getUpdatedBy());
+        assertEquals(DeviceHistoryReason.NO_REASON, e.getReason());
+        assertFalse(e.isSelf());
+
+        // Only who / when / why are exposed
+        Set<String> fields = new java.util.HashSet<>();
+        for ( java.lang.reflect.Field f : DeviceHistoryEntryResponseItf.class.getDeclaredFields() ) {
+            if ( !java.lang.reflect.Modifier.isStatic(f.getModifiers()) ) fields.add(f.getName());
+        }
+        assertEquals(Set.of("dateMs", "updatedBy", "self", "system", "reason"), fields);
+    }
+
+    @Test
+    public void testSortParsing() {
+        assertEquals(new DeviceSort.Order(DeviceSort.NAME, true), DeviceSort.Order.parse(null, null));
+        assertEquals(new DeviceSort.Order(DeviceSort.LAST_SEEN, false), DeviceSort.Order.parse("lastSeen", ""), "most recent first by default");
+        assertEquals(new DeviceSort.Order(DeviceSort.LAST_SEEN, true), DeviceSort.Order.parse("lastSeen", "ASC"));
+        assertEquals(new DeviceSort.Order(DeviceSort.BATTERY_LEVEL, true), DeviceSort.Order.parse("batteryLevel", null));
+        assertEquals(new DeviceSort.Order(DeviceSort.FIRMWARE_VERSION, false), DeviceSort.Order.parse(" firmwareVersion ", "desc"));
+        assertNull(DeviceSort.Order.parse("battery", null), "unknown sort");
+        assertNull(DeviceSort.Order.parse("name", "up"), "unknown order");
+        assertNull(DeviceSort.fromApiName("{\"$gt\":1}"));
+        assertEquals("lastSeenDateMs", DeviceSort.LAST_SEEN.getField());
+    }
+
+    @Test
+    public void testListElementJson() throws Exception {
+        String json = new ObjectMapper().writeValueAsString(new DeviceListElementResponseItf());
+        assertTrue(json.contains("\"communicationIds\":[]"), json);
+        assertTrue(json.contains("\"location\":"), json);
+        assertTrue(json.contains("\"firmwareVersion\":"), json);
+        assertFalse(json.contains("dataEncryptionKey"), json);
+    }
+
+    // Expose the group id verification of the service
+    static class GroupIdProbe extends DeviceManagementService {
+        void verify(String groupId) throws ITParseException {
+            checkGroupId(groupId);
+        }
+    }
+
+    @Test
+    public void testGroupIdFormat() throws ITParseException {
+        GroupIdProbe p = new GroupIdProbe();
+        p.verify("JHSLJKZHDJZL");
+        // Virtual group of a user: user_ + SHA-256 login (69 characters)
+        p.verify("user_" + "3C31BC287CAB57C2179760A1B2C3D4E5F60718293A4B5C6D7E8F901234567890".substring(0, 64));
+        p.verify("user_" + "a".repeat(64));
+        assertThrows(ITParseException.class, () -> p.verify(null));
+        assertThrows(ITParseException.class, () -> p.verify("A".repeat(65)), "standard group too long");
+        assertThrows(ITParseException.class, () -> p.verify("user_" + "g".repeat(64)), "not a login");
+        assertThrows(ITParseException.class, () -> p.verify("user_" + "a".repeat(65)));
+        assertThrows(ITParseException.class, () -> p.verify("{\"$ne\":1}"));
+    }
+
+    @Test
     public void testPublicId() {
         Device d = Device.newDevice("user");
         String a = d.generatePublicId();
@@ -301,6 +384,25 @@ public class DeviceManagementTests {
         assertFalse(json.contains("billingPeriod"), "billing periods never returned");
         assertFalse(json.contains("lastMetadataVerificationMs"), "metadata verification never returned");
         assertTrue(json.contains("\"roles\""));
+    }
+
+    @Test
+    public void testResponseJsonLocationAndCommunicationIds() throws Exception {
+        Device d = Device.newDevice("user");
+        assertTrue(d.updateLocation(48.8566, 2.3522, 35.0, 10.0, 1_000_000L, SERVER_KEY));
+        DeviceResponseItf r = new DeviceResponseItf();
+        r.setLocation(d.getLocation(SERVER_KEY));
+        DevAttribute com = new DevAttribute();
+        com.setType("lorawan");
+        KeyValues kv = new KeyValues();
+        kv.setOnKeyValue("deveui", "70B3D57ED0001234");
+        com.setParams(new ArrayList<>(List.of(kv)));
+        r.setCommunicationIds(new ArrayList<>(List.of(com)));
+        String json = new ObjectMapper().writeValueAsString(r);
+        assertTrue(json.contains("\"location\":{"), json);
+        assertTrue(json.contains("\"latitude\":48.8566"), json);
+        assertTrue(json.contains("\"communicationIds\":[{"), json);
+        assertTrue(json.contains("70B3D57ED0001234"), json);
     }
 
     // ==========================================================================
