@@ -227,6 +227,40 @@ public class DevicesConfig {
         return devicesFamilySearchMaxPageSize;
     }
 
+    // Device search / list page sizes
+    @Value("${devices.device.search.default.page.size:50}")
+    protected int devicesDeviceSearchDefaultPageSize;
+    public int getDevicesDeviceSearchDefaultPageSize() {
+        return devicesDeviceSearchDefaultPageSize;
+    }
+
+    @Value("${devices.device.search.max.page.size:200}")
+    protected int devicesDeviceSearchMaxPageSize;
+    public int getDevicesDeviceSearchMaxPageSize() {
+        return devicesDeviceSearchMaxPageSize;
+    }
+
+    // Max number of groups a device can be associated with
+    @Value("${devices.device.groups.max:32}")
+    protected int devicesDeviceGroupsMax;
+    public int getDevicesDeviceGroupsMax() {
+        return devicesDeviceGroupsMax;
+    }
+
+    // Max number of hardware ids of a device
+    @Value("${devices.device.hardwareids.max:16}")
+    protected int devicesDeviceHardwareIdsMax;
+    public int getDevicesDeviceHardwareIdsMax() {
+        return devicesDeviceHardwareIdsMax;
+    }
+
+    // Max length of the device identifiers (customer id, near field id, hardware id...)
+    @Value("${devices.device.id.max.length:128}")
+    protected int devicesDeviceIdMaxLength;
+    public int getDevicesDeviceIdMaxLength() {
+        return devicesDeviceIdMaxLength;
+    }
+
     // Max number of tags returned by the tag list API (search helper)
     @Value("${devices.family.tags.list.max:500}")
     protected int devicesFamilyTagsListMax;

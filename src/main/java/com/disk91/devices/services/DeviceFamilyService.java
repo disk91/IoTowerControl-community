@@ -53,6 +53,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
 
+import java.time.ZoneId;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
@@ -425,6 +426,20 @@ public class DeviceFamilyService {
     protected static final Pattern ATTRIBUTE_ID_PATTERN = Pattern.compile("^[A-Za-z0-9_.-]{1,64}$");
 
     /**
+     * Validate the timezone of the device defaults: an IANA region id (Europe/Paris) or UTC. Fixed offsets (+02:00)
+     * are refused as they do not follow the daylight saving time.
+     * @param timezone - timezone id, null or empty means UTC
+     * @return the timezone id, trimmed
+     * @throws ITParseException - when the timezone is unknown
+     */
+    public String validateTimezone(String timezone) throws ITParseException {
+        if ( timezone == null || timezone.isBlank() ) return Device.DEFAULT_TIMEZONE;
+        String tz = timezone.trim();
+        if ( tz.length() > 64 || !ZoneId.getAvailableZoneIds().contains(tz) ) throw new ITParseException("dev-family-timezone-invalid");
+        return tz;
+    }
+
+    /**
      * Validate the battery capacity of the device defaults
      * @param capacity - capacity in mAh, 0 when unknown
      * @return the capacity
@@ -723,6 +738,7 @@ public class DeviceFamilyService {
         f.setDynamicLocation(body.isDynamicLocation());
         f.setDataEncrypted(body.isDataEncrypted());
         f.setAttributes(validateAttributes(body.getAttributes(), requester));
+        f.setTimezone(validateTimezone(body.getTimezone()));
 
         f = deviceFamilyCache.saveFamily(f);
         log.info("[devices] Device family {} created by {} with scope {}", f.getId(), user.getLogin(), f.getScope());
@@ -811,6 +827,7 @@ public class DeviceFamilyService {
         if ( body.getDynamicLocation() != null ) f.setDynamicLocation(body.getDynamicLocation());
         if ( body.getDataEncrypted() != null ) f.setDataEncrypted(body.getDataEncrypted());
         if ( body.getAttributes() != null ) f.setAttributes(validateAttributes(body.getAttributes(), requester));
+        if ( body.getTimezone() != null ) f.setTimezone(validateTimezone(body.getTimezone()));
 
         f.setUpdateOnMs(Now.NowUtcMs());
         f.setUpdateBy(user.getLogin());

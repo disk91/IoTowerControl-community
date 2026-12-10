@@ -26,7 +26,18 @@ import com.disk91.devices.api.interfaces.*;
 import com.disk91.devices.interfaces.*;
 import com.disk91.devices.mdb.entities.Device;
 import com.disk91.devices.mdb.entities.DeviceFamily;
+import com.disk91.common.api.interfaces.AddressGeocodingBody;
+import com.disk91.common.config.CommonConfig;
+import com.disk91.common.interfaces.KeyValues;
+import com.disk91.common.services.GoogleAddressGeocodingService;
+import com.disk91.devices.config.DevicesConfig;
 import com.disk91.devices.mdb.entities.sub.DevAttribute;
+import com.disk91.devices.mdb.entities.sub.DevGroupAssociated;
+import com.disk91.devices.mdb.repositories.DevicesHistoryRepository;
+import com.disk91.devices.mdb.repositories.DevicesRepository;
+import com.disk91.devices.services.DeviceCache;
+import com.disk91.devices.services.DeviceManagementService;
+import com.disk91.devices.services.DevicesNwkCache;
 import com.disk91.devices.mdb.entities.sub.DevFamilyDecoder;
 import com.disk91.devices.mdb.entities.sub.DevFamilyField;
 import com.disk91.devices.mdb.entities.sub.DevFamilyHierarchy;
@@ -70,6 +81,10 @@ import java.util.List;
  *  7. Update: owner update, version kept, field encryption chosen when the field is created and locked afterward (boolean refused), device characteristic fields (battery, position), device defaults (battery, location, encryption, attributes), foreign update refused, god admin update allowed
  *  8. Search and hierarchy navigation: vendor / type / model / version, tags, name, accessible tag list
  *  9. Deletion: foreign refused, owner accepted, not found afterward
+ * 10. Devices: group list rights (device read role), instances collapsed into the master device, pagination,
+ *     sub-groups, cross-group search (name, ids, attribute, state, tag), detail rights and hidden attributes,
+ *     technical update (validation, XSS, location, family, billing group, communication id, data encryption
+ *     switch), associated groups add / remove, public id, logical deletion
  */
 @Service
 public class DevicesTestsService {
@@ -81,6 +96,7 @@ public class DevicesTestsService {
     public static final String TEST_GROUP_NAME = "itc-test-devices-family-group";
     public static final String TEST_FOREIGN_GROUP_NAME = "itc-test-devices-family-foreign-group";
     public static final String TEST_SUB_GROUP_NAME = "itc-test-devices-family-sub-group";
+    public static final String TEST_DEVICE_PREFIX = "itc-test-device-";
 
     @Autowired
     protected CommonTestsService commonTestsService;
@@ -105,6 +121,30 @@ public class DevicesTestsService {
 
     @Autowired
     protected GroupsChangeServices groupsChangeServices;
+
+    @Autowired
+    protected DeviceManagementService deviceManagementService;
+
+    @Autowired
+    protected DevicesRepository devicesRepository;
+
+    @Autowired
+    protected DeviceCache deviceCache;
+
+    @Autowired
+    protected DevicesHistoryRepository devicesHistoryRepository;
+
+    @Autowired
+    protected DevicesNwkCache devicesNwkCache;
+
+    @Autowired
+    protected DevicesConfig devicesConfig;
+
+    @Autowired
+    protected GoogleAddressGeocodingService googleAddressGeocodingService;
+
+    @Autowired
+    protected CommonConfig commonConfig;
 
     // User state to be restored at the end of the tests
     private ArrayList<String> savedRoles = null;
@@ -763,6 +803,11 @@ public class DevicesTestsService {
             b.setBatteryCapacity(-1);
             deviceFamilyService.createFamily(login, false, false, b, req);
         });
+        expectFailure("Fixed offset timezone", ITParseException.class, "dev-family-timezone-invalid", () -> {
+            DeviceFamilyCreateBody b = validBody("ITC Test Defaults Timezone", DeviceFamilyScope.PERSONAL);
+            b.setTimezone("+02:00");
+            deviceFamilyService.createFamily(login, false, false, b, req);
+        });
         expectFailure("Duplicated attribute type", ITParseException.class, "dev-family-attr-type-dup", () -> {
             DeviceFamilyCreateBody b = validBody("ITC Test Defaults Attributes", DeviceFamilyScope.PERSONAL);
             b.setAttributes(new ArrayList<>(List.of(
@@ -778,7 +823,9 @@ public class DevicesTestsService {
             b.setDynamicLocation(true);
             b.setDataEncrypted(true);
             b.setAttributes(new ArrayList<>(List.of(DevAttribute.newDevAttribute(" site ", "building", " B1 "))));
+            b.setTimezone(" Europe/Paris ");
             DeviceFamilyResponseItf r = deviceFamilyService.createFamily(login, false, false, b, req);
+            check("Europe/Paris".equals(r.getTimezone()), "Device timezone created");
             check(r.getBatteryType() == DeviceBatType.LITHIUM_ION_3V6 && r.getBatteryCapacity() == 2600 && r.getBatteryLowLevel() == 3300
                     && r.isDynamicLocation() && r.isDataEncrypted(), "Device defaults created");
             check(r.getAttributes().size() == 1 && r.getAttributes().getFirst().getType().equals("site")
@@ -791,6 +838,7 @@ public class DevicesTestsService {
             r = deviceFamilyService.updateFamily(login, false, false, r.getId(), u, req);
             check(r.getBatteryCapacity() == 1200 && !r.isDynamicLocation() && r.getBatteryLowLevel() == 3300
                     && r.isDataEncrypted() && r.getAttributes().size() == 1, "Device defaults partial update");
+            check("Europe/Paris".equals(r.getTimezone()), "Device timezone kept on partial update");
             u = new DeviceFamilyUpdateBody();
             u.setAttributes(new ArrayList<>());
             r = deviceFamilyService.updateFamily(login, false, false, r.getId(), u, req);
@@ -800,7 +848,7 @@ public class DevicesTestsService {
             Device dev = Device.newDevice(login);
             dev.applyFamily(deviceFamilyCache.getFamily(r.getId()));
             check(r.getId().equals(dev.getFamilyId()) && dev.getBatteryCapacity() == 1200 && dev.getBatteryType() == DeviceBatType.LITHIUM_ION_3V6
-                    && dev.isDataEncrypted() && !dev.isDynamicLocation(), "Device defaults applied to a device");
+                    && dev.isDataEncrypted() && !dev.isDynamicLocation() && "Europe/Paris".equals(dev.getTimezone()), "Device defaults applied to a device");
 
             deviceFamilyService.deleteFamily(login, false, r.getId(), req);
             commonTestsService.success("[devices] Defaults family removed");
@@ -911,12 +959,533 @@ public class DevicesTestsService {
         );
 
         commonTestsService.success("[devices] Device family tests passed");
+
+        runDeviceTests(login, req, ownedGroup, foreignGroup, subGroup);
+    }
+
+    // ================================================================================================================
+    // Device management tests
+    // ================================================================================================================
+
+    /**
+     * Remove the devices created by previous executions
+     */
+    protected void cleanDevices() {
+        DeviceFilter f = new DeviceFilter(true, null, TEST_DEVICE_PREFIX, null, null, null, null, null, true);
+        for ( Device d : devicesRepository.searchDevices(f, 0, 500) ) {
+            if ( d.getName() == null || !d.getName().startsWith(TEST_DEVICE_PREFIX) ) continue;
+            devicesHistoryRepository.deleteAll(devicesHistoryRepository.findDeviceHistoriesByDevId(d.getId()));
+            devicesRepository.delete(d);
+            deviceCache.flushDevice(d.getId());
+            devicesNwkCache.flushDevice(d.getId());
+        }
+    }
+
+    /**
+     * Create a test device directly in the database
+     */
+    protected Device testDevice(String name, String owner, String groupId, DeviceState state) {
+        Device d = Device.newDevice(owner);
+        d.setName(TEST_DEVICE_PREFIX + name);
+        d.setDevState(state);
+        d.getAssociatedGroups().add(DevGroupAssociated.newGroupAssociated(groupId));
+        return devicesRepository.save(d);
+    }
+
+    protected static DevAttribute testAttribute(String type, String... kv) {
+        DevAttribute a = new DevAttribute();
+        a.setType(type);
+        ArrayList<KeyValues> params = new ArrayList<>();
+        for ( int i = 0 ; i < kv.length ; i += 2 ) {
+            KeyValues k = new KeyValues();
+            k.setKey(kv[i]);
+            k.setValues(new ArrayList<>(List.of(kv[i + 1])));
+            params.add(k);
+        }
+        a.setParams(params);
+        return a;
+    }
+
+    protected static String attributeValue(List<DevAttribute> attrs, String key) {
+        for ( DevAttribute a : attrs ) {
+            for ( KeyValues kv : a.getParams() ) {
+                if ( kv.getKey().equals(key) && !kv.getValues().isEmpty() ) return kv.getValues().getFirst();
+            }
+        }
+        return null;
+    }
+
+    protected static boolean listContains(DeviceListResponseItf l, String id) {
+        return l.getDevices().stream().anyMatch(e -> e.getId().equals(id));
+    }
+
+    protected static DeviceListElementResponseItf listEntry(DeviceListResponseItf l, String id) {
+        return l.getDevices().stream().filter(e -> e.getId().equals(id)).findFirst().orElse(null);
+    }
+
+    /**
+     * Run the device management functional tests
+     * @throws ITParseException - on the first test failure
+     */
+    protected void runDeviceTests(String login, HttpServletRequest req, Group ownedGroup, Group foreignGroup, Group subGroup)
+            throws ITParseException {
+
+        commonTestsService.info("[devices] 10. Device management");
+        cleanDevices();
+        final String owned = ownedGroup.getShortId();
+        final String foreign = foreignGroup.getShortId();
+        final String sub = subGroup.getShortId();
+
+        // Devices: two in the owned group, a master device in a foreign group with one instance in the owned group
+        // and one in the sub-group, one foreign device
+        Device alpha = testDevice("alpha", login, owned, DeviceState.OPEN);
+        alpha.setCustomerId("ITC-CUST-0001");
+        alpha.setTags(new ArrayList<>(List.of("itc-tag")));
+        alpha.setDynamicLocation(true);
+        alpha.setAttributes(new ArrayList<>(List.of(testAttribute("site", "clear_site", "paris", "building", "A", "hide_code", "1234"))));
+        alpha.setCommunicationIds(new ArrayList<>(List.of(testAttribute("lorawan", "deveui", "ITCDEVEUI00000001"))));
+        alpha = devicesRepository.save(alpha);
+        final String alphaId = alpha.getId();
+        final String betaId = testDevice("beta", login, owned, DeviceState.STORED).getId();
+        final String masterId = testDevice("master", TEST_FOREIGN_OWNER, foreign, DeviceState.OPEN).getId();
+        Device i1 = testDevice("instance-1", login, owned, DeviceState.OPEN);
+        i1.setInstanceOfId(masterId);
+        devicesRepository.save(i1);
+        Device i2 = testDevice("instance-2", login, sub, DeviceState.OPEN);
+        i2.setInstanceOfId(masterId);
+        devicesRepository.save(i2);
+        Device foreignDevice = testDevice("foreign", TEST_FOREIGN_OWNER, foreign, DeviceState.OPEN);
+        foreignDevice.setCommunicationIds(new ArrayList<>(List.of(testAttribute("lorawan", "deveui", "ITCDEVEUI00000002"))));
+        final String foreignId = devicesRepository.save(foreignDevice).getId();
+
+        // ---- Group list rights: device read role required (the test user only has device admin)
+        expectFailure("Group list without device read role", ITRightException.class, "dev-device-group-forbidden", () ->
+            deviceManagementService.getGroupDevices(login, false, owned, 0, 0, false, req)
+        );
+        try {
+            User u = userCache.getUser(login);
+            u.addRole(UsersRolesCache.StandardRoles.ROLE_DEVICE_READ);
+            userCache.saveUser(u);
+        } catch (ITNotFoundException x) {
+            throw new ITParseException("[devices] test user not found");
+        }
+        expectFailure("Foreign group list", ITRightException.class, "dev-device-group-forbidden", () ->
+            deviceManagementService.getGroupDevices(login, false, foreign, 0, 0, false, req)
+        );
+        expectFailure("Unknown group list", ITNotFoundException.class, "dev-device-group-not-found", () ->
+            deviceManagementService.getGroupDevices(login, false, "itc-unknown-group-0000", 0, 0, false, req)
+        );
+        expectFailure("Invalid group id", ITParseException.class, "dev-device-group-invalid", () ->
+            deviceManagementService.getGroupDevices(login, false, "{\"$ne\":1}", 0, 0, false, req)
+        );
+
+        try {
+            // ---- Group list, instances collapsed into the master device
+            DeviceListResponseItf l = deviceManagementService.getGroupDevices(login, false, owned, 0, 0, false, req);
+            check(l.getTotal() == 3 && listContains(l, alphaId) && listContains(l, betaId) && listContains(l, masterId), "Group list with master device instead of instance");
+            check(!listContains(l, i1.getId()) && !listContains(l, foreignId), "Instance and foreign device not listed");
+            DeviceListElementResponseItf m = listEntry(l, masterId);
+            check(m.getRoles().size() == 1 && m.getRoles().contains(DeviceRole.READ) && m.getMatchingInstances() == 1, "Master device read only through its instance");
+            DeviceListElementResponseItf a = listEntry(l, alphaId);
+            check(a.getRoles().contains(DeviceRole.ADMIN) && a.getRoles().contains(DeviceRole.READ) && !a.getRoles().contains(DeviceRole.WRITE), "Device roles in list");
+            check(a.getAssociatedGroups().size() == 1 && a.getAssociatedGroups().getFirst().getGroupId().equals(owned), "Associated groups in list");
+
+            l = deviceManagementService.getGroupDevices(login, false, owned, 0, 0, true, req);
+            check(l.getTotal() == 3 && listEntry(l, masterId).getMatchingInstances() == 2, "Sub-groups: master device listed once");
+            l = deviceManagementService.getGroupDevices(login, false, owned, 0, 2, false, req);
+            check(l.getTotal() == 3 && l.getDevices().size() == 2 && l.getSize() == 2, "Group list pagination");
+            l = deviceManagementService.getGroupDevices(login, false, owned, 1, 2, false, req);
+            check(l.getDevices().size() == 1, "Group list second page");
+
+            // ---- Cross-group search
+            DeviceSearchBody s = new DeviceSearchBody();
+            l = deviceManagementService.searchDevices(login, false, s, req);
+            check(listContains(l, alphaId) && listContains(l, betaId) && listContains(l, masterId) && !listContains(l, foreignId), "Search in all accessible groups");
+            s.setName("ALPHA");
+            l = deviceManagementService.searchDevices(login, false, s, req);
+            check(l.getTotal() == 1 && listContains(l, alphaId), "Search by name");
+            s = new DeviceSearchBody();
+            s.setAnyId("ITC-CUST-0001");
+            l = deviceManagementService.searchDevices(login, false, s, req);
+            check(l.getTotal() == 1 && listContains(l, alphaId), "Search by customer id");
+            s.setAnyId("ITCDEVEUI00000001");
+            l = deviceManagementService.searchDevices(login, false, s, req);
+            check(l.getTotal() == 1 && listContains(l, alphaId), "Search by communication id");
+            s.setAnyId("ITCDEVEUI00000002");
+            l = deviceManagementService.searchDevices(login, false, s, req);
+            check(l.getTotal() == 0, "Search does not return foreign devices");
+            s = new DeviceSearchBody();
+            s.setAttributeKey("clear_site");
+            s.setAttributeValue("paris");
+            l = deviceManagementService.searchDevices(login, false, s, req);
+            check(l.getTotal() == 1 && listContains(l, alphaId), "Search by clear attribute");
+            s = new DeviceSearchBody();
+            s.setStates(new ArrayList<>(List.of(DeviceState.STORED)));
+            l = deviceManagementService.searchDevices(login, false, s, req);
+            check(listContains(l, betaId) && !listContains(l, alphaId), "Search by state");
+            s = new DeviceSearchBody();
+            s.setTags(new ArrayList<>(List.of("itc-tag")));
+            l = deviceManagementService.searchDevices(login, false, s, req);
+            check(l.getTotal() == 1 && listContains(l, alphaId), "Search by tag");
+            s = new DeviceSearchBody();
+            s.setName(TEST_DEVICE_PREFIX);
+            l = deviceManagementService.searchDevices(login, true, s, req);
+            check(listContains(l, foreignId), "God admin search sees every device");
+        } catch (ITParseException x) {
+            throw x;
+        } catch (Exception x) {
+            throw new ITParseException("[devices] device list tests failed " + x.getMessage());
+        }
+        expectFailure("Search in a foreign group", ITRightException.class, "dev-device-group-forbidden", () -> {
+            DeviceSearchBody s = new DeviceSearchBody();
+            s.setGroupId(foreign);
+            deviceManagementService.searchDevices(login, false, s, req);
+        });
+        expectFailure("NoSQL injection in search", ITHackerException.class, "dev-device-suspicious-input", () -> {
+            DeviceSearchBody s = new DeviceSearchBody();
+            s.setName("{\"$where\": \"1\"}");
+            deviceManagementService.searchDevices(login, false, s, req);
+        });
+        expectFailure("Attribute value without key", ITParseException.class, "dev-device-search-invalid", () -> {
+            DeviceSearchBody s = new DeviceSearchBody();
+            s.setAttributeValue("paris");
+            deviceManagementService.searchDevices(login, false, s, req);
+        });
+        expectFailure("Search page too large", ITParseException.class, "dev-device-size-invalid", () -> {
+            DeviceSearchBody s = new DeviceSearchBody();
+            s.setSize(devicesConfig.getDevicesDeviceSearchMaxPageSize() + 1);
+            deviceManagementService.searchDevices(login, false, s, req);
+        });
+
+        // ---- Detail
+        expectFailure("Read a foreign device", ITRightException.class, "dev-device-forbidden", () ->
+            deviceManagementService.getDevice(login, false, foreignId, req)
+        );
+        expectFailure("Read an unknown device", ITNotFoundException.class, "dev-device-not-found", () ->
+            deviceManagementService.getDevice(login, false, "0123456789abcdef01234567", req)
+        );
+        expectFailure("Read with an invalid id", ITParseException.class, "dev-device-invalid-id", () ->
+            deviceManagementService.getDevice(login, false, "../etc/passwd", req)
+        );
+        try {
+            DeviceResponseItf r = deviceManagementService.getDevice(login, false, masterId, req);
+            check(r.getRoles().size() == 1 && r.getRoles().contains(DeviceRole.READ) && r.getAssociatedGroups().isEmpty(), "Master device readable through its instance, foreign group hidden");
+            r = deviceManagementService.getDevice(login, false, alphaId, req);
+            check("1234".equals(attributeValue(r.getAttributes(), "hide_code")) == false
+                    && Device.HIDDEN_ATTRIBUTE_VALUE.equals(attributeValue(r.getAttributes(), "hide_code"))
+                    && "A".equals(attributeValue(r.getAttributes(), "building")), "Hidden attribute obfuscated without write role");
+        } catch (ITParseException x) {
+            throw x;
+        } catch (Exception x) {
+            throw new ITParseException("[devices] device read tests failed " + x.getMessage());
+        }
+
+        // ---- Update
+        DeviceFamilyResponseItf family;
+        DeviceFamily foreignFamily = DeviceFamily.newDeviceFamily(TEST_FOREIGN_OWNER, DeviceFamilyScope.PERSONAL, Now.NowUtcMs());
+        foreignFamily.setName("ITC Test Foreign Device Family");
+        foreignFamily.setDecoder(DevFamilyDecoder.newDecoder(DeviceFamilyDecoderType.OBJECT));
+        final String foreignFamilyId = deviceFamilyRepository.save(foreignFamily).getId();
+        try {
+            family = deviceFamilyService.createFamily(login, false, false, validBody("ITC Test Device Family", DeviceFamilyScope.PERSONAL), req);
+        } catch (Exception x) {
+            throw new ITParseException("[devices] family creation for device tests failed " + x.getMessage());
+        }
+        expectFailure("Update without device admin role", ITRightException.class, "dev-device-admin-required", () -> {
+            DeviceUpdateBody b = new DeviceUpdateBody();
+            b.setName("hacked");
+            deviceManagementService.updateDevice(login, false, masterId, b, req);
+        });
+        expectFailure("Update with script in icon", ITHackerException.class, "dev-device-suspicious-input", () -> {
+            DeviceUpdateBody b = new DeviceUpdateBody();
+            b.setIcon("<script>alert(1)</script>");
+            deviceManagementService.updateDevice(login, false, alphaId, b, req);
+        });
+        expectFailure("Update with an invalid icon", ITParseException.class, "dev-device-icon-invalid", () -> {
+            DeviceUpdateBody b = new DeviceUpdateBody();
+            b.setIcon("bad icon\"");
+            deviceManagementService.updateDevice(login, false, alphaId, b, req);
+        });
+        expectFailure("Update with an empty name", ITParseException.class, "dev-device-name-required", () -> {
+            DeviceUpdateBody b = new DeviceUpdateBody();
+            b.setName("  ");
+            deviceManagementService.updateDevice(login, false, alphaId, b, req);
+        });
+        expectFailure("Static location on a dynamic device", ITParseException.class, "dev-device-location-dynamic", () -> {
+            DeviceUpdateBody b = new DeviceUpdateBody();
+            DeviceLocationBody lb = new DeviceLocationBody();
+            lb.setLatitude(48.85);
+            lb.setLongitude(2.35);
+            b.setLocation(lb);
+            deviceManagementService.updateDevice(login, false, alphaId, b, req);
+        });
+        expectFailure("Invalid location", ITParseException.class, "dev-device-location-invalid", () -> {
+            DeviceUpdateBody b = new DeviceUpdateBody();
+            b.setDynamicLocation(false);
+            DeviceLocationBody lb = new DeviceLocationBody();
+            lb.setLatitude(120);
+            lb.setLongitude(2.35);
+            b.setLocation(lb);
+            deviceManagementService.updateDevice(login, false, alphaId, b, req);
+        });
+        expectFailure("Script in location referential", ITHackerException.class, "dev-device-suspicious-input", () -> {
+            DeviceUpdateBody b = new DeviceUpdateBody();
+            b.setDynamicLocation(false);
+            DeviceLocationBody lb = new DeviceLocationBody();
+            lb.setLatitude(48.85);
+            lb.setLongitude(2.35);
+            lb.setReferential("<script>alert(1)</script>");
+            b.setLocation(lb);
+            deviceManagementService.updateDevice(login, false, alphaId, b, req);
+        });
+        expectFailure("Encrypted marker in referential", ITParseException.class, "dev-device-referential-invalid", () -> {
+            DeviceUpdateBody b = new DeviceUpdateBody();
+            b.setDynamicLocation(false);
+            DeviceLocationBody lb = new DeviceLocationBody();
+            lb.setLatitude(48.85);
+            lb.setLongitude(2.35);
+            lb.setReferential(Device.ENCRYPTED_ATTRIBUTE_PREFIX + "abcd");
+            b.setLocation(lb);
+            deviceManagementService.updateDevice(login, false, alphaId, b, req);
+        });
+        expectFailure("Invalid location floor", ITParseException.class, "dev-device-floor-invalid", () -> {
+            DeviceUpdateBody b = new DeviceUpdateBody();
+            b.setDynamicLocation(false);
+            DeviceLocationBody lb = new DeviceLocationBody();
+            lb.setLatitude(48.85);
+            lb.setLongitude(2.35);
+            lb.setFloor("x".repeat(65));
+            b.setLocation(lb);
+            deviceManagementService.updateDevice(login, false, alphaId, b, req);
+        });
+        expectFailure("Foreign family", ITRightException.class, "dev-family-assign-forbidden", () -> {
+            DeviceUpdateBody b = new DeviceUpdateBody();
+            b.setFamilyId(foreignFamilyId);
+            deviceManagementService.updateDevice(login, false, alphaId, b, req);
+        });
+        expectFailure("Foreign billing group", ITRightException.class, "dev-device-billing-forbidden", () -> {
+            DeviceUpdateBody b = new DeviceUpdateBody();
+            b.setBillingGroupId(foreign);
+            deviceManagementService.updateDevice(login, false, alphaId, b, req);
+        });
+        expectFailure("Communication id used by another device", ITParseException.class, "dev-device-comid-used", () -> {
+            DeviceUpdateBody b = new DeviceUpdateBody();
+            b.setCommunicationIds(new ArrayList<>(List.of(testAttribute("lorawan", "deveui", "ITCDEVEUI00000002"))));
+            deviceManagementService.updateDevice(login, false, alphaId, b, req);
+        });
+        expectFailure("Encrypted marker in attribute", ITParseException.class, "dev-device-attr-value-invalid", () -> {
+            DeviceUpdateBody b = new DeviceUpdateBody();
+            b.setAttributes(new ArrayList<>(List.of(testAttribute("site", "building", Device.ENCRYPTED_ATTRIBUTE_PREFIX + "abcd"))));
+            deviceManagementService.updateDevice(login, false, alphaId, b, req);
+        });
+        expectFailure("Invalid timezone", ITParseException.class, "dev-device-timezone-invalid", () -> {
+            DeviceUpdateBody b = new DeviceUpdateBody();
+            b.setTimezone("Mars/Olympus");
+            deviceManagementService.updateDevice(login, false, alphaId, b, req);
+        });
+        try {
+            DeviceUpdateBody b = new DeviceUpdateBody();
+            b.setName(TEST_DEVICE_PREFIX + "alpha-renamed");
+            b.setIcon("thermometer");
+            b.setFamilyId(family.getId());
+            b.setBillingGroupId(owned);
+            b.setFirmwareVersion("1.2.3");
+            b.setBatteryType(DeviceBatType.LITHIUM_ION_3V6);
+            b.setBatteryCapacity(2600);
+            b.setTimezone("Europe/Paris");
+            b.setDynamicLocation(false);
+            DeviceLocationBody lb = new DeviceLocationBody();
+            lb.setLatitude(48.8566);
+            lb.setLongitude(2.3522);
+            lb.setAltitude(35);
+            lb.setAccuracy(10);
+            lb.setFloor(" 2nd floor ");
+            lb.setReferential("Building A");
+            b.setLocation(lb);
+            b.setCommunicationIds(new ArrayList<>(List.of(testAttribute("lorawan", "deveui", "ITCDEVEUI00000003"))));
+            // The hidden value has not been seen by the requester, the obfuscated value keeps the stored one
+            b.setAttributes(new ArrayList<>(List.of(testAttribute("site", "clear_site", "lyon", "building", "B", "hide_code", Device.HIDDEN_ATTRIBUTE_VALUE))));
+            DeviceResponseItf r = deviceManagementService.updateDevice(login, false, alphaId, b, req);
+            check(r.getName().equals(TEST_DEVICE_PREFIX + "alpha-renamed") && r.getFamilyId().equals(family.getId())
+                    && "ITC Test Device Family".equals(r.getFamilyName()), "Device update name and family (with family name)");
+            check(owned.equals(r.getBillingGroupId()) && r.getBillingGroupName() != null && !r.getBillingGroupName().isEmpty(), "Billing group set");
+            check(!r.isDynamicLocation() && Math.abs(r.getLocation().getLatitude() - 48.8566) < 0.0001, "Static location set");
+            check("2nd floor".equals(r.getLocation().getFloor()) && "Building A".equals(r.getLocation().getReferential())
+                    && r.getLocation().getAccuracy() == 10 && Math.abs(r.getLocation().getAltitude() - 35) < 0.01, "Location floor, referential, altitude and accuracy set");
+            check(r.getBatteryCapacity() == 2600 && r.getBatteryType() == DeviceBatType.LITHIUM_ION_3V6 && "Europe/Paris".equals(r.getTimezone()), "Battery and timezone set");
+            Device stored = devicesRepository.findOneDeviceById(alphaId);
+            check("1234".equals(attributeValue(stored.getClearAttributes(devicesConfig.getDevicesDataEncryptionKey(), false), "hide_code")), "Obfuscated hidden value keeps the stored value");
+            check("lyon".equals(attributeValue(stored.getAttributes(), "clear_site")), "Attributes updated");
+            check(login.equals(stored.getUpdatedBy()), "Update trace");
+
+            DeviceSearchBody s = new DeviceSearchBody();
+            s.setAnyId("ITCDEVEUI00000003");
+            check(deviceManagementService.searchDevices(login, false, s, req).getTotal() == 1, "Communication id changed");
+        } catch (ITParseException x) {
+            throw x;
+        } catch (Exception x) {
+            throw new ITParseException("[devices] device update failed " + x.getMessage());
+        }
+
+        // ---- Data encryption switch: the device structure is converted
+        String devicesKey = devicesConfig.getDevicesDataEncryptionKey();
+        if ( devicesKey == null || devicesKey.isEmpty() ) {
+            expectFailure("Encryption without server key", ITParseException.class, "dev-device-encrypt-no-key", () -> {
+                DeviceUpdateBody b = new DeviceUpdateBody();
+                b.setDataEncrypted(true);
+                deviceManagementService.updateDevice(login, false, alphaId, b, req);
+            });
+        } else {
+            try {
+                DeviceUpdateBody b = new DeviceUpdateBody();
+                b.setDataEncrypted(true);
+                DeviceResponseItf r = deviceManagementService.updateDevice(login, false, alphaId, b, req);
+                Device stored = devicesRepository.findOneDeviceById(alphaId);
+                check(r.isDataEncrypted() && stored.isDataEncrypted(), "Encryption enabled");
+                check(attributeValue(stored.getAttributes(), "building").startsWith(Device.ENCRYPTED_ATTRIBUTE_PREFIX)
+                        && "lyon".equals(attributeValue(stored.getAttributes(), "clear_site")), "Attributes encrypted, clear_ key kept in clear");
+                check(stored.getLocation().getHexLocation().startsWith(Device.ENCRYPTED_LOCATION_PREFIX), "Location encrypted");
+                check(stored.getLocation().getFloor().startsWith(Device.ENCRYPTED_ATTRIBUTE_PREFIX)
+                        && stored.getLocation().getReferential().startsWith(Device.ENCRYPTED_ATTRIBUTE_PREFIX)
+                        && Math.abs(stored.getLocation().getAltitude() - 35) < 0.01 && stored.getLocation().getAccuracy() == 10,
+                        "Floor and referential encrypted, altitude and accuracy in clear");
+                check("2nd floor".equals(r.getLocation().getFloor()) && "Building A".equals(r.getLocation().getReferential()),
+                        "Floor and referential returned decrypted");
+                check("B".equals(attributeValue(r.getAttributes(), "building"))
+                        && Math.abs(r.getLocation().getLatitude() - 48.8566) < 0.0001, "Encrypted data returned decrypted");
+
+                b = new DeviceUpdateBody();
+                b.setDataEncrypted(false);
+                deviceManagementService.updateDevice(login, false, alphaId, b, req);
+                stored = devicesRepository.findOneDeviceById(alphaId);
+                check(!stored.isDataEncrypted() && "B".equals(attributeValue(stored.getAttributes(), "building"))
+                        && "1234".equals(attributeValue(stored.getAttributes(), "hide_code"))
+                        && !stored.getLocation().getHexLocation().startsWith(Device.ENCRYPTED_LOCATION_PREFIX)
+                        && "Building A".equals(stored.getLocation().getReferential()), "Encryption disabled, structure decrypted");
+            } catch (ITParseException x) {
+                throw x;
+            } catch (Exception x) {
+                throw new ITParseException("[devices] encryption switch failed " + x.getMessage());
+            }
+        }
+
+        // ---- Associated groups
+        expectFailure("Associate a group without group admin role", ITRightException.class, "dev-device-grp-admin-required", () -> {
+            DeviceGroupsUpdateBody b = new DeviceGroupsUpdateBody();
+            b.setAdd(new ArrayList<>(List.of(foreign)));
+            deviceManagementService.updateDeviceGroups(login, false, betaId, b, req);
+        });
+        expectFailure("Remove the last group", ITParseException.class, "dev-device-groups-last", () -> {
+            DeviceGroupsUpdateBody b = new DeviceGroupsUpdateBody();
+            b.setRemove(new ArrayList<>(List.of(owned)));
+            deviceManagementService.updateDeviceGroups(login, false, betaId, b, req);
+        });
+        expectFailure("Add and remove the same group", ITParseException.class, "dev-device-groups-conflict", () -> {
+            DeviceGroupsUpdateBody b = new DeviceGroupsUpdateBody();
+            b.setAdd(new ArrayList<>(List.of(sub)));
+            b.setRemove(new ArrayList<>(List.of(sub)));
+            deviceManagementService.updateDeviceGroups(login, false, betaId, b, req);
+        });
+        expectFailure("Empty group change", ITParseException.class, "dev-device-groups-empty", () ->
+            deviceManagementService.updateDeviceGroups(login, false, betaId, new DeviceGroupsUpdateBody(), req)
+        );
+        try {
+            DeviceGroupsUpdateBody b = new DeviceGroupsUpdateBody();
+            b.setAdd(new ArrayList<>(List.of(sub)));
+            DeviceResponseItf r = deviceManagementService.updateDeviceGroups(login, false, betaId, b, req);
+            check(r.getAssociatedGroups().size() == 2, "Group added");
+            b = new DeviceGroupsUpdateBody();
+            b.setRemove(new ArrayList<>(List.of(owned)));
+            r = deviceManagementService.updateDeviceGroups(login, false, betaId, b, req);
+            check(r.getAssociatedGroups().size() == 1 && r.getAssociatedGroups().getFirst().getGroupId().equals(sub), "Group removed");
+            DeviceListResponseItf l = deviceManagementService.getGroupDevices(login, false, owned, 0, 0, false, req);
+            check(!listContains(l, betaId), "Device no more in the removed group");
+
+            // ---- Public id
+            DevicePublicIdResponseItf p = deviceManagementService.generatePublicId(login, false, betaId, req);
+            check(p.getPublicId().matches("^[0-9a-f]{16}$"), "Public id format");
+            check(p.getPublicId().equals(deviceManagementService.getDevice(login, false, betaId, req).getPublicId()), "Public id stored");
+
+            // ---- Logical deletion
+            deviceManagementService.deleteDevice(login, false, betaId, req);
+            check(devicesRepository.findOneDeviceById(betaId).getDevState() == DeviceState.DELETED, "Device logically deleted");
+            l = deviceManagementService.getGroupDevices(login, false, sub, 0, 0, false, req);
+            check(!listContains(l, betaId), "Deleted device hidden by default");
+            DeviceSearchBody sb = new DeviceSearchBody();
+            sb.setGroupId(sub);
+            check(!listContains(deviceManagementService.searchDevices(login, false, sb, req), betaId), "Deleted device hidden from the default search");
+            sb.setStates(new ArrayList<>(List.of(DeviceState.DELETED)));
+            check(listContains(deviceManagementService.searchDevices(login, false, sb, req), betaId), "Deleted device found with the state filter");
+            sb.setStates(null);
+            sb.setAllStates(true);
+            check(listContains(deviceManagementService.searchDevices(login, false, sb, req), betaId), "Deleted device found with all states");
+
+            // ---- Lost device hidden from the default views, found with the advanced filters
+            Device lost = devicesRepository.findOneDeviceById(alphaId);
+            DeviceState previous = lost.getDevState();
+            lost.setDevState(DeviceState.LOST);
+            devicesRepository.save(lost);
+            try {
+                check(!listContains(deviceManagementService.getGroupDevices(login, false, owned, 0, 0, false, req), alphaId), "Lost device hidden from the group list");
+                DeviceSearchBody lb = new DeviceSearchBody();
+                lb.setName(TEST_DEVICE_PREFIX);
+                check(!listContains(deviceManagementService.searchDevices(login, false, lb, req), alphaId), "Lost device hidden from the default search");
+                lb.setStates(new ArrayList<>(List.of(DeviceState.LOST, DeviceState.OPEN)));
+                check(listContains(deviceManagementService.searchDevices(login, false, lb, req), alphaId), "Lost device found with the state filter");
+            } finally {
+                lost = devicesRepository.findOneDeviceById(alphaId);
+                lost.setDevState(previous);
+                devicesRepository.save(lost);
+            }
+        } catch (ITParseException x) {
+            throw x;
+        } catch (Exception x) {
+            throw new ITParseException("[devices] device groups / deletion tests failed " + x.getMessage());
+        }
+        expectFailure("Delete twice", ITParseException.class, "dev-device-already-deleted", () ->
+            deviceManagementService.deleteDevice(login, false, betaId, req)
+        );
+        expectFailure("Update a deleted device", ITParseException.class, "dev-device-deleted", () -> {
+            DeviceUpdateBody b = new DeviceUpdateBody();
+            b.setName("revive");
+            deviceManagementService.updateDevice(login, false, betaId, b, req);
+        });
+        expectFailure("Delete a foreign device", ITRightException.class, "dev-device-admin-required", () ->
+            deviceManagementService.deleteDevice(login, false, foreignId, req)
+        );
+
+        check(!devicesHistoryRepository.findDeviceHistoriesByDevId(alphaId).isEmpty(), "Device history saved on update");
+        // ---- Address geocoding (common service), never calls Google in the tests: input checks and configuration
+        expectFailure("Geocoding without address", ITParseException.class, "common-geoc-address-required", () ->
+            googleAddressGeocodingService.geocodeAddress(login, new AddressGeocodingBody(), req)
+        );
+        expectFailure("Geocoding with script", ITHackerException.class, "common-geoc-suspicious-input", () -> {
+            AddressGeocodingBody g = new AddressGeocodingBody();
+            g.setAddress("<script>alert(1)</script>");
+            googleAddressGeocodingService.geocodeAddress(login, g, req);
+        });
+        expectFailure("Geocoding with invalid language", ITParseException.class, "common-geoc-language-invalid", () -> {
+            AddressGeocodingBody g = new AddressGeocodingBody();
+            g.setAddress("10 rue de Rivoli, Paris");
+            g.setLanguage("fr;en");
+            googleAddressGeocodingService.geocodeAddress(login, g, req);
+        });
+        if ( commonConfig.getGoogleApiKey() == null || commonConfig.getGoogleApiKey().isEmpty() ) {
+            expectFailure("Geocoding without Google key", ITNotFoundException.class, "common-geoc-disabled", () -> {
+                AddressGeocodingBody g = new AddressGeocodingBody();
+                g.setAddress("10 rue de Rivoli, Paris");
+                googleAddressGeocodingService.geocodeAddress(login, g, req);
+            });
+        }
+
+        commonTestsService.success("[devices] Device management tests passed");
     }
 
     /**
      * Remove the test families and restore the test user roles and groups
      */
     public void cleanTests() {
+        cleanDevices();
         cleanFamilies();
         if ( savedRoles == null ) return;
         try {

@@ -109,6 +109,8 @@ public class DeviceFamily implements CloneableObject<DeviceFamily> {
     protected boolean dataEncrypted;
     // attributes added to every device of the family (optional)
     protected ArrayList<DevAttribute> attributes;
+    // timezone of the devices (IANA id like Europe/Paris), used to compute the aggregation time of the data
+    protected String timezone;
 
     // Creation and last modification tracking
     protected long creationOnMs;
@@ -144,6 +146,7 @@ public class DeviceFamily implements CloneableObject<DeviceFamily> {
         f.setDynamicLocation(false);
         f.setDataEncrypted(false);
         f.setAttributes(new ArrayList<>());
+        f.setTimezone(Device.DEFAULT_TIMEZONE);
         f.setCreationOnMs(now);
         f.setCreationBy(owner);
         f.setUpdateOnMs(now);
@@ -222,6 +225,7 @@ public class DeviceFamily implements CloneableObject<DeviceFamily> {
                 f.getAttributes().add(a.clone());
             }
         }
+        f.setTimezone(timezone);
         f.setCreationOnMs(creationOnMs);
         f.setCreationBy(creationBy);
         f.setUpdateOnMs(updateOnMs);
@@ -417,5 +421,14 @@ public class DeviceFamily implements CloneableObject<DeviceFamily> {
 
     public void setAttributes(ArrayList<DevAttribute> attributes) {
         this.attributes = attributes;
+    }
+
+    public String getTimezone() {
+        // Families created before the timezone support are in UTC
+        return ( timezone != null && !timezone.isEmpty() ) ? timezone : Device.DEFAULT_TIMEZONE;
+    }
+
+    public void setTimezone(String timezone) {
+        this.timezone = timezone;
     }
 }

@@ -117,6 +117,8 @@ export interface DeviceFamily {
     dataEncrypted: boolean;
     /** Optional attributes added to every device of the family */
     attributes: DevAttribute[];
+    /** IANA timezone of the devices (Europe/Paris, UTC), used for the aggregations on the local time */
+    timezone: string;
     creationOnMs: number;
     updateOnMs: number;
 }
@@ -169,6 +171,8 @@ export interface DeviceFamilyCreateBody {
     dataEncrypted: boolean;
     /** Optional attributes added to every device of the family */
     attributes: DevAttribute[];
+    /** IANA timezone of the devices (Europe/Paris, UTC), used for the aggregations on the local time */
+    timezone: string;
 }
 
 /** Update body: a null / missing field is left unchanged, a list replaces the stored one */
@@ -471,6 +475,8 @@ export function validateFamily(f: DeviceFamilyCreateBody): Record<string, string
     // Device defaults
     if (!Number.isInteger(f.batteryCapacity) || f.batteryCapacity < 0 || f.batteryCapacity > 10000000) e.batteryCapacity = 'dev-family-bat-capa-invalid';
     if (!Number.isInteger(f.batteryLowLevel) || f.batteryLowLevel < 0 || f.batteryLowLevel > 100000) e.batteryLowLevel = 'dev-family-bat-low-invalid';
+    // Fixed offsets (+02:00) are refused by the backend, IANA names only
+    if (f.timezone && !/^(UTC|[A-Za-z]+(\/[A-Za-z0-9_+-]+)+)$/.test(f.timezone.trim())) e.timezone = 'dev-family-timezone-invalid';
     if (f.attributes.length > 20) e.attributes = 'dev-family-attr-too-many';
     const types = new Set<string>();
     f.attributes.forEach((a, i) => {
@@ -506,8 +512,38 @@ export function newFamilyForm(): DeviceFamilyCreateBody {
         dataStruct: [], decoder: { type: 'object' }, tags: [],
         hierarchy: { vendor: '', type: [], model: '', version: '' },
         batteryType: 'UNKNOWN_BATTERY_TYPE', batteryCapacity: 0, batteryLowLevel: 0,
-        dynamicLocation: false, dataEncrypted: false, attributes: [],
+        dynamicLocation: false, dataEncrypted: false, attributes: [], timezone: defaultTimezone(),
     };
+}
+
+/** Browser timezone, UTC when not available */
+export function defaultTimezone(): string {
+    try {
+        return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+    } catch {
+        return 'UTC';
+    }
+}
+
+/** Current offset of a timezone, like 'UTC+01:00' */
+function timezoneOffset(tz: string): string {
+    try {
+        const part = new Intl.DateTimeFormat('en-US', { timeZone: tz, timeZoneName: 'longOffset' })
+            .formatToParts(new Date()).find(p => p.type === 'timeZoneName')?.value ?? 'GMT';
+        return part === 'GMT' ? 'UTC+00:00' : part.replace('GMT', 'UTC');
+    } catch {
+        return '';
+    }
+}
+
+/** Timezone select options: IANA names supported by the browser plus UTC, grouped by region, with the current offset */
+export function timezoneOptions(): { label: string; value: string; group: string }[] {
+    const names: string[] = typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : [];
+    return ['UTC', ...names.filter(n => n !== 'UTC')].map(n => ({
+        value: n,
+        label: `${n.replace(/_/g, ' ')} (${timezoneOffset(n)})`,
+        group: n.includes('/') ? n.split('/')[0] : 'UTC',
+    }));
 }
 
 /**
@@ -520,7 +556,8 @@ export function deviceDefaultsChanged(loaded: DeviceFamily, f: DeviceFamilyCreat
         || loaded.batteryLowLevel !== f.batteryLowLevel
         || !!loaded.dynamicLocation !== f.dynamicLocation
         || !!loaded.dataEncrypted !== f.dataEncrypted
-        || JSON.stringify(loaded.attributes ?? []) !== JSON.stringify(f.attributes);
+        || JSON.stringify(loaded.attributes ?? []) !== JSON.stringify(f.attributes)
+        || (loaded.timezone || 'UTC') !== f.timezone;
 }
 
 /** True when the data model holds a position device characteristic (latitude or longitude) */
@@ -660,6 +697,7 @@ export function formFromFamily(f: DeviceFamily): DeviceFamilyCreateBody {
         batteryType: f.batteryType ?? 'UNKNOWN_BATTERY_TYPE', batteryCapacity: f.batteryCapacity ?? 0,
         batteryLowLevel: f.batteryLowLevel ?? 0, dynamicLocation: !!f.dynamicLocation, dataEncrypted: !!f.dataEncrypted,
         attributes: (f.attributes ?? []).map(a => ({ type: a.type, params: a.params.map(p => ({ key: p.key, values: [...p.values] })) })),
+        timezone: f.timezone || 'UTC',
     };
 }
 
@@ -681,6 +719,7 @@ export function bodyFromForm(f: DeviceFamilyCreateBody): DeviceFamilyCreateBody 
         sharedWith: f.scope === 'shared' ? [...f.sharedWith] : [],
         dataStruct: f.dataStruct.map(d => ({ ...d, name: d.name.trim() })),
         dynamicLocation: hasPositionCharacteristic(f) || f.dynamicLocation,
+        timezone: (f.timezone ?? '').trim() || 'UTC',
         attributes: f.attributes.map(a => ({
             type: a.type.trim(),
             params: a.params.map(p => ({ key: p.key.trim(), values: p.values.map(v => v.trim()) })),

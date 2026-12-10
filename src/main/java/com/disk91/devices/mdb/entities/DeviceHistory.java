@@ -92,6 +92,7 @@ public class DeviceHistory extends Device {
         u.setBatteryLowLevel(d.getBatteryLowLevel());
         u.setBatteryLevel(d.getBatteryLevel());
         u.setBatteryPercent(d.getBatteryPercent());
+        u.setTimezone(d.getTimezone());
         u.setBatteryUpdateMs(d.getBatteryUpdateMs());
         u.setCreationBy(d.getCreationBy());
         u.setCreationOnMs(d.getCreationOnMs());

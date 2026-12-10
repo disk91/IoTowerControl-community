@@ -117,6 +117,8 @@ In general, a device family is read-only for users who are not its creators.
     "dynamicLocation" : "boolean",  // the device location is updated dynamically from the received positions. Set by the
                                     // front-end when the data structure contains a position device characteristic.
     "dataEncrypted" : "boolean",    // the device data are encrypted
+    "timezone" : "string",          // timezone of the devices, IANA id (Europe/Paris, America/New_York, UTC), default UTC.
+                                    // Used to compute the aggregation time of the data (see the data module)
     "attributes" : [                // optional, attributes added to every device of the family (same structure as the device attributes)
       {
         "type" : "string",          // attribute type, unique in the family
@@ -235,7 +237,9 @@ Error slugs are listed in [i18n.md](./i18n.md), examples in [device-family-test.
   in a type (`dev-family-attr-type-dup`, `dev-family-attr-key-dup`), at most 20 keys per type
   (`dev-family-attr-params-many`), at most 10 values per key of 256 characters (`dev-family-attr-value-invalid`). Limits
   are configurable (`devices.family.attribute*`). `dynamicLocation` is not computed by the backend.
-- When a device gets a family (`Device.applyFamily`), the defaults are copied; the family attributes are merged into the
+- Timezone: an IANA region id or `UTC`; fixed offsets (`+02:00`) are refused as they do not follow the daylight saving
+  time (`dev-family-timezone-invalid`). Empty means `UTC`.
+- When a device gets a family (`Device.applyFamily`), the defaults are copied (timezone included); the family attributes are merged into the
   device attributes: a missing type is added, the values of the keys defined by the family replace the device values,
   the other types and keys of the device are kept.
 

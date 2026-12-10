@@ -24,6 +24,10 @@ public class ActionCatalog {
         AUDIT_FAMILY_CREATION,
         AUDIT_FAMILY_UPDATE,
         AUDIT_FAMILY_DELETE,
+        AUDIT_DEVICE_UPDATE,
+        AUDIT_DEVICE_GROUPS,
+        AUDIT_DEVICE_PUBLICID,
+        AUDIT_DEVICE_DELETE,
 
         UNKNOWN
     }
@@ -41,6 +45,14 @@ public class ActionCatalog {
                 return "devices-family-updated";
             case AUDIT_FAMILY_DELETE:
                 return "devices-family-deleted";
+            case AUDIT_DEVICE_UPDATE:
+                return "devices-device-updated";
+            case AUDIT_DEVICE_GROUPS:
+                return "devices-device-groups-changed";
+            case AUDIT_DEVICE_PUBLICID:
+                return "devices-device-publicid-generated";
+            case AUDIT_DEVICE_DELETE:
+                return "devices-device-deleted";
 
             case UNKNOWN:
             default:

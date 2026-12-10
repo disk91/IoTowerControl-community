@@ -4,7 +4,7 @@ description: A skill to build the device family management pages (list, search, 
 license: GPL-3.0
 metadata:
   author: "disk91"
-  version: "1.5.1"
+  version: "1.6.0"
 ---
 
 # Device Family Management
@@ -183,7 +183,8 @@ caps it, 200 by default).
 
 **Routes**: e.g. `{base}/devices/families/new` (creation) and `{base}/devices/families/{id}` (edition or presentation).
 
-- Creation: empty form, scope `personal`, decoder `object`, no field, battery type `UNKNOWN_BATTERY_TYPE`, no attribute.
+- Creation: empty form, scope `personal`, decoder `object`, no field, battery type `UNKNOWN_BATTERY_TYPE`, no attribute,
+  timezone of the browser.
 - Edition / presentation: load with `GET /devices/1.0/family/{id}`. When the response `editable` is `false`,
   render the same layout **read-only** (inputs disabled, no Save button, no add / remove / reorder controls) with a
   notice at the top ("you can't edit this family"). Every reusable component of the form (icon picker, badge
@@ -424,6 +425,7 @@ The front-end must make this explicit:
 | Battery low level | number, suffix **mV** | integer 0 to 100000, 0 = default of the battery type (hint `dev-family-ui-bat-low-help`) |
 | Dynamic location | toggle | the device location follows the received positions, see below |
 | Data encrypted | toggle | the device data are encrypted |
+| Timezone | searchable select | IANA timezone of the devices (`timezoneOptions()` in the assets), see below |
 | Attributes | editable list | optional, see below |
 
 **Dynamic location is set by the front-end, not by the backend**: as soon as the data model (card 4) contains a
@@ -431,6 +433,14 @@ position device characteristic (a field flagged `isDeviceCharacteristic` with th
 set `dynamicLocation` to `true` and make the toggle read-only with the tooltip `dev-family-ui-dyn-location-auto`. Call
 `syncDynamicLocation(form)` after every change of the data model and before saving. When the position fields are
 removed, the toggle becomes editable again and keeps its value.
+
+**Timezone**: the hourly, daily... aggregates of the device data are computed on the local time of the device; the
+timezone tells which one. Searchable select (`USelectMenu` with search) built from `timezoneOptions()`: the IANA names
+supported by the browser plus `UTC`, each shown with its current offset (e.g. `Europe/Paris (UTC+01:00)`), grouped by
+region. Default for a new family: the browser timezone (`defaultTimezone()`); a family loaded without timezone shows
+`UTC`. Hint `dev-family-ui-timezone-help`. Never offer fixed offsets (`+02:00`): they are refused by the backend
+(`dev-family-timezone-invalid`) because they do not follow the daylight saving time. Like the other defaults, it is
+copied into the device at its creation only.
 
 **Attributes**: added to every device of the family. A list of attribute cards, each with a **type** (text) and a list
 of **key / values** rows (key: text; values: chips input, Enter or comma to add). Buttons: add attribute, remove
@@ -461,7 +471,7 @@ Every error body is `{ "status": "...", "message": "<slug>" }`. Always display `
 | 400 | `dev-family-field-*`, `dev-family-too-many-fields` | in card 4 (the server does not say which row: keep the client validation precise) |
 | 400 | `dev-family-field-encrypt-lock` | in card 4: the encryption of a saved field was modified, reload the family to restore it |
 | 400 | `dev-family-decoder-*` | in card 5 |
-| 400 | `dev-family-bat-*`, `dev-family-attr-*` | in card 6, under the related input |
+| 400 | `dev-family-bat-*`, `dev-family-attr-*`, `dev-family-timezone-invalid` | in card 6, under the related input |
 | 400 | `dev-family-update-conflict` | modal: the family was modified meanwhile, offer to reload it (local changes are lost) |
 | 400 | `dev-family-in-use` | toast (delete only) |
 | 403 | other `dev-family-*-forbidden`, `dev-family-user-not-found` (e.g. loading or editing a family not allowed) | toast, then back to the list |
@@ -525,7 +535,8 @@ Authorization: Bearer {{jwt}}
   "batteryLowLevel": 3300,
   "dynamicLocation": false,
   "dataEncrypted": false,
-  "attributes": [ { "type": "site", "params": [ { "key": "building", "values": ["B1"] } ] } ]
+  "attributes": [ { "type": "site", "params": [ { "key": "building", "values": ["B1"] } ] } ],
+  "timezone": "Europe/Paris"
 }
 ```
 
@@ -553,6 +564,7 @@ Response `201`:
   "dynamicLocation": false,
   "dataEncrypted": false,
   "attributes": [ { "type": "site", "params": [ { "key": "building", "values": ["B1"] } ] } ],
+  "timezone": "Europe/Paris",
   "creationOnMs": 1733400000000,
   "updateOnMs": 1733400000000
 }
@@ -620,6 +632,7 @@ These are the default server limits; the server stays the authority and returns 
 | aggregation | numeric-only aggregations need `integer` / `double`; arrays need an array-compatible aggregation |
 | isDeviceCharacteristic | non-array `integer` / `double`, unit `mV`, `V`, `percent`, `latitude`, `longitude`, `altitude` or `accuracy_meter`, not encrypted; at most one field per characteristic; latitude and longitude together |
 | batteryCapacity / batteryLowLevel | integers, 0 to 10000000 mAh / 0 to 100000 mV |
+| timezone | IANA region name or `UTC` (no fixed offset), empty means `UTC` |
 | dynamicLocation | forced to `true` by the front-end when a latitude / longitude device characteristic exists |
 | attributes | ≤ 20 types, unique; ≤ 20 unique keys per type, at least one; type and key `^[A-Za-z0-9_.-]{1,64}$`; ≤ 10 values per key, each ≤ 256 characters |
 | encrypted | not on `boolean` fields, not on device characteristic fields; chosen when the field is created (with the family or added by an update), unchanged afterward |
@@ -655,7 +668,7 @@ Before reporting the feature as done, check with a user having `ROLE_DEVICE_ADMI
 - after save the URL holds the id and the form shows the normalized values; edit and save again;
 - `shared` scope with a group (group admin), `public` only for a god admin;
 - device defaults: the "applied at device creation only" alert is visible, and the warning appears in edition when a
-  default is changed; battery type, capacity, low level saved and reloaded; flagging a latitude / longitude device
+  default is changed; battery type, capacity, low level and timezone (default: browser timezone) saved and reloaded; flagging a latitude / longitude device
   characteristic switches **Dynamic location** on and locks it; attributes added, edited and removed;
 - a family of another user opens read-only; delete asks for a confirmation; a family in use can't be deleted;
 - the pages are fully translated in every locale (no raw key displayed, including the reused components).

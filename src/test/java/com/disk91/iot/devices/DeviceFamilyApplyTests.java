@@ -60,6 +60,7 @@ public class DeviceFamilyApplyTests {
         f.setDynamicLocation(true);
         f.setDataEncrypted(true);
         f.getAttributes().add(attr("site", kv("building", "B1"), kv("floor", "3")));
+        f.setTimezone("Europe/Paris");
         return f;
     }
 
@@ -73,6 +74,7 @@ public class DeviceFamilyApplyTests {
         assertEquals(3300, d.getBatteryLowLevel());
         assertTrue(d.isDynamicLocation());
         assertTrue(d.isDataEncrypted());
+        assertEquals("Europe/Paris", d.getTimezone());
         assertEquals(1, d.getAttributes().size());
         assertEquals("site", d.getAttributes().getFirst().getType());
         assertEquals(2, d.getAttributes().getFirst().getParams().size());
@@ -120,6 +122,7 @@ public class DeviceFamilyApplyTests {
         d.setAttributes(null);
         d.applyFamily(old);
         assertEquals("old", d.getFamilyId());
+        assertEquals("UTC", d.getTimezone(), "old family without timezone");
         assertEquals(DeviceBatType.UNKNOWN_BATTERY_TYPE, d.getBatteryType());
         assertNotNull(d.getAttributes());
         assertTrue(d.getAttributes().isEmpty());

@@ -11,6 +11,7 @@ The device data structure is defined as follows:
   
   "publicId" : "string",          // public id, is used when we want to publically share device information, this id is a 
                                   // secret the user must know to read access the data of this device.
+                                  // Generated on request: 8 random bytes in hex (16 characters), a new one revokes the previous.
 
   "hardwareIds" : [               // hardware id, this is the id used to identify the hardware device in the platform
     { "type" : "string", "id" : "string" } // is can be a MAC address, a sigfox ID or whatever...
@@ -52,6 +53,10 @@ The device data structure is defined as follows:
   "tags" : ["string"],            // List of associated tags. Tags are used for device common actions, like firmware update. 
                                   // Allowing to have different behavior / version per tag, like having a Beta group ... 
   "fuotaProtocolId" : "string",   // Driver Id for the FUOTA, this will decide the device rules for operating the firmware updates
+
+  "timezone" : "string",          // timezone of the device, IANA id (Europe/Paris), copied from the device family at the
+                                  // device creation, UTC when not set. Used to compute the aggregation time of the data
+                                  // (Device.getAggregationTimeMs, see the data module)
   
   "batteryType" : "batType",      // type of battery used in the device, this allows some autonomy calculation
   "batteryCapacity" : "number",   // capacity of the battery used in the device, this allows some autonomy calculation, in mAh
@@ -104,8 +109,8 @@ The device data structure is defined as follows:
   "attributes": [                 // list of attributes to be associated with the device
     { "type": "string",           // An attribute can be registered to a device for being consumed by a different service
       "params": [ {               // Parameters associated to the attribute
-        "key": "string",          // parameter key
-        "values": [ "string" ]    // parameter value
+        "key": "string",          // parameter key, its prefix gives the encryption / visibility rule (see below)
+        "values": [ "string" ]    // parameter value, "$ENC$" + encrypted value when encrypted
         }
       ]
     }
@@ -135,6 +140,37 @@ value for a given device. Leading / trailing spaces of a string are not preserve
 Devices created before this feature have no key: their data are considered not encrypted, the key is created
 (`createKey()` then save) when the device needs it. The server key must never change once data are encrypted.
 
+### Attributes encryption and visibility
+
+The attributes values follow rules given by the prefix of the parameter key, like the user custom fields:
+
+| Key prefix | Encrypted when the device data are encrypted | Searchable | Value for the users without the WRITE role |
+|---|---|---|---|
+| none | yes | only when stored in clear | clear |
+| `hide_` | yes | only when stored in clear | obfuscated (`********`) |
+| `clear_` | never | yes | clear |
+| `chide_` | never | yes | obfuscated (`********`) |
+
+- The values are encrypted with the device key (devices key xor key of the device) when `dataEncrypted` is true and both
+  keys exist, otherwise they are stored in clear.
+- An encrypted value is stored as `$ENC$` + encrypted value. The prefix, not the current state of the device, decides
+  how a value is read: a value stays readable whatever the encryption state. A client value starting with `$ENC$` is
+  refused (`dev-device-attr-value-invalid`).
+- `Device.setClearAttributes(attributes, devicesKey)` stores clear values with the current encryption rule,
+  `Device.getClearAttributes(devicesKey, obfuscateHidden)` returns a decrypted copy (a value that can't be decrypted
+  is returned empty and logged).
+- An obfuscated value (`********`) sent back alone for a `hide_` / `chide_` key keeps the stored value, so a user who
+  can't see a value doesn't erase it when saving the other attributes.
+- The attributes written by the network drivers (`upsertAttribute`) are stored in clear, they are encrypted at the next
+  change of the attributes or of the encryption state.
+
+### Data encryption switch
+
+`Device.switchDataEncryption(encrypted, devicesKey)` changes `dataEncrypted` and converts the data of the device
+structure: attributes values, location coordinates, floor and referential are encrypted or decrypted (the location keeps its date). The device key is
+created when the encryption is enabled on a device without key. The data already stored in the data module are not
+converted: the history keeps the encryption it had when it was received. On failure the device is left unchanged.
+
 ### Location encryption
 
 When the device data are encrypted (`dataEncrypted`) and the devices key is configured
@@ -143,6 +179,11 @@ store the coordinates (latitude / longitude at 0): the H3 cell of the position a
 with the device key (devices key xor key of the device) and stored in `hexLocation`, prefixed by `$`. When the device
 key has not been created yet, the position is stored in clear (the key is not created by the location update). A same position gives a different value on each device. Altitude, accuracy and date stay in clear. When the
 encryption fails (invalid key), the location is not changed.
+
+The floor and the referential (location context, like a building name) are encrypted with the device key, stored as
+`$ENC$` + encrypted value, by `Device.setLocationContext(floor, referential, devicesKey)` when the device data are
+encrypted and both keys exist; an empty value stays empty. As for the attributes, the prefix decides how a value is
+read. The altitude and the accuracy stay in clear. A client value starting with `$ENC$` is refused.
 
 `Device.getLocation(devicesKey)` returns a copy of the location with every field set: for an encrypted location, the
 latitude / longitude are the center of the decrypted cell (less than 1 m from the received position) and `hexLocation`

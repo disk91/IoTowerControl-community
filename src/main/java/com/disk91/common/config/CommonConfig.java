@@ -150,6 +150,31 @@ public class CommonConfig {
         return googleApiKey;
     }
 
+    // Address geocoding (Google Geocoding API), results are never cached
+    @Value("${common.geocoding.user.rate.per.minute:20}")
+    protected int geocodingUserRatePerMinute;
+    public int getGeocodingUserRatePerMinute() {
+        return geocodingUserRatePerMinute;
+    }
+
+    @Value("${common.geocoding.global.rate.per.minute:300}")
+    protected int geocodingGlobalRatePerMinute;
+    public int getGeocodingGlobalRatePerMinute() {
+        return geocodingGlobalRatePerMinute;
+    }
+
+    @Value("${common.geocoding.results.max:5}")
+    protected int geocodingResultsMax;
+    public int getGeocodingResultsMax() {
+        return geocodingResultsMax;
+    }
+
+    @Value("${common.geocoding.timeout.ms:5000}")
+    protected int geocodingTimeoutMs;
+    public int getGeocodingTimeoutMs() {
+        return geocodingTimeoutMs;
+    }
+
     // ----------------------------------------------
     // WiFi Geolocation
     // ----------------------------------------------

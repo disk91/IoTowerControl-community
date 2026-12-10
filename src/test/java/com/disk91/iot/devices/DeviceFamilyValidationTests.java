@@ -390,6 +390,28 @@ public class DeviceFamilyValidationTests {
     }
 
     @Test
+    public void testTimezone() throws Exception {
+        assertEquals("UTC", deviceFamilyService.validateTimezone(null));
+        assertEquals("UTC", deviceFamilyService.validateTimezone("  "));
+        assertEquals("UTC", deviceFamilyService.validateTimezone("UTC"));
+        assertEquals("Europe/Paris", deviceFamilyService.validateTimezone(" Europe/Paris "));
+        assertEquals("America/New_York", deviceFamilyService.validateTimezone("America/New_York"));
+        assertSlug("dev-family-timezone-invalid", ITParseException.class, () -> deviceFamilyService.validateTimezone("+02:00"));
+        assertSlug("dev-family-timezone-invalid", ITParseException.class, () -> deviceFamilyService.validateTimezone("Mars/Olympus"));
+        assertSlug("dev-family-timezone-invalid", ITParseException.class, () -> deviceFamilyService.validateTimezone("europe/paris"));
+        assertSlug("dev-family-timezone-invalid", ITParseException.class, () -> deviceFamilyService.validateTimezone("x".repeat(65)));
+
+        // Defaults, old documents and JSON
+        assertEquals("UTC", DeviceFamily.newDeviceFamily("u", DeviceFamilyScope.PERSONAL, 1).getTimezone());
+        assertEquals("UTC", new DeviceFamily().getTimezone());
+        DeviceFamily f = DeviceFamily.newDeviceFamily("u", DeviceFamilyScope.PERSONAL, 1);
+        f.setTimezone("Europe/Paris");
+        assertEquals("Europe/Paris", f.clone().getTimezone());
+        assertEquals("Asia/Tokyo", mapper.readValue("{\"timezone\":\"Asia/Tokyo\"}", DeviceFamilyCreateBody.class).getTimezone());
+        assertNull(mapper.readValue("{}", DeviceFamilyUpdateBody.class).getTimezone());
+    }
+
+    @Test
     public void testDeviceDefaultsJson() throws Exception {
         DeviceFamilyCreateBody b = mapper.readValue("{\"batteryType\":\"LITHIUM_ION_3V6\",\"batteryCapacity\":2600,\"batteryLowLevel\":3300," +
                 "\"dynamicLocation\":true,\"dataEncrypted\":true,\"attributes\":[{\"type\":\"site\",\"params\":[{\"key\":\"building\",\"values\":[\"B1\"]}]}]}",
@@ -696,7 +718,8 @@ public class DeviceFamilyValidationTests {
     @Test
     public void testSkillI18nSync() throws Exception {
         // The front-end skill carries its own copy of the translations, it must contain every key of the module
-        String module = Files.readString(Path.of("doc/modules/devices/i18n.md"));
+        // The device management section (last section of the module file) belongs to the device management skill
+        String module = Files.readString(Path.of("doc/modules/devices/i18n.md")).split("\n### Device management\n")[0];
         String skill = Files.readString(Path.of("doc/modules/devices/skills/skill_device_family_management/assets/i18n.md"));
         String code = Files.readString(Path.of("doc/modules/devices/skills/skill_device_family_management/assets/device_family.md"));
         ArrayList<String> missing = new ArrayList<>();

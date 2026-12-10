@@ -147,6 +147,14 @@ public class DeviceFamilyUpdateBody {
     )
     protected ArrayList<DevAttribute> attributes;
 
+    @Schema(
+            description = "Device default: timezone of the devices, IANA id (Europe/Paris, America/New_York, UTC). Used to " +
+                    "compute the aggregation time of the data (local time of the device written as a UTC time)." + " Null to keep.",
+            example = "Europe/Paris",
+            requiredMode = Schema.RequiredMode.NOT_REQUIRED
+    )
+    protected String timezone;
+
 
     // ==========================
     // Getters & Setters
@@ -269,5 +277,13 @@ public class DeviceFamilyUpdateBody {
 
     public void setAttributes(ArrayList<DevAttribute> attributes) {
         this.attributes = attributes;
+    }
+
+    public String getTimezone() {
+        return timezone;
+    }
+
+    public void setTimezone(String timezone) {
+        this.timezone = timezone;
     }
 }

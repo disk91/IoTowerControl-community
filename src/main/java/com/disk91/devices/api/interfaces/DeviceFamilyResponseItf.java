@@ -131,6 +131,14 @@ public class DeviceFamilyResponseItf {
     )
     protected ArrayList<DevAttribute> attributes;
 
+    @Schema(
+            description = "Device default: timezone of the devices, IANA id (Europe/Paris, America/New_York, UTC). Used to " +
+                    "compute the aggregation time of the data (local time of the device written as a UTC time).",
+            example = "Europe/Paris",
+            requiredMode = Schema.RequiredMode.NOT_REQUIRED
+    )
+    protected String timezone;
+
     @Schema(description = "Creation date in ms since epoch", example = "1733400000000", requiredMode = Schema.RequiredMode.REQUIRED)
     protected long creationOnMs;
 
@@ -162,6 +170,7 @@ public class DeviceFamilyResponseItf {
         this.dynamicLocation = f.isDynamicLocation();
         this.dataEncrypted = f.isDataEncrypted();
         this.attributes = f.getAttributes();
+        this.timezone = f.getTimezone();
         this.creationOnMs = f.getCreationOnMs();
         this.updateOnMs = f.getUpdateOnMs();
     }
@@ -343,5 +352,13 @@ public class DeviceFamilyResponseItf {
 
     public void setAttributes(ArrayList<DevAttribute> attributes) {
         this.attributes = attributes;
+    }
+
+    public String getTimezone() {
+        return timezone;
+    }
+
+    public void setTimezone(String timezone) {
+        this.timezone = timezone;
     }
 }

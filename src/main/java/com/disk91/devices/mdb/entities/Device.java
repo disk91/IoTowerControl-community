@@ -53,6 +53,10 @@ import org.springframework.data.mongodb.core.mapping.Document;
 
 import java.io.IOException;
 import java.security.SecureRandom;
+import java.time.DateTimeException;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
@@ -167,6 +171,10 @@ public class Device implements CloneableObject<Device> {
     protected int batteryLowLevel;
     // level of the battery used in the device, in mV
     protected int batteryLevel;
+    // timezone of the device (IANA id like Europe/Paris), copied from the family at creation. Used to compute the
+    // aggregation time of the data: the local time of the device written as a UTC time
+    protected String timezone;
+
     // last known battery level in percent, -1 when unknown
     protected int batteryPercent = -1;
     // date of the last battery state update (voltage or level) in MS since epoch, 0 when never updated
@@ -244,6 +252,7 @@ public class Device implements CloneableObject<Device> {
         device.setBatteryLowLevel(0);
         device.setBatteryLevel(0);
         device.setBatteryPercent(-1);
+        device.setTimezone(DEFAULT_TIMEZONE);
         device.setBatteryUpdateMs(0);
         device.setCreationBy(user);
         device.setCreationOnMs(Now.NowUtcMs());
@@ -456,6 +465,7 @@ public class Device implements CloneableObject<Device> {
         u.setBatteryLowLevel(batteryLowLevel);
         u.setBatteryLevel(batteryLevel);
         u.setBatteryPercent(batteryPercent);
+        u.setTimezone(timezone);
         u.setBatteryUpdateMs(batteryUpdateMs);
         u.setCreationBy(creationBy);
         u.setCreationOnMs(creationOnMs);
@@ -522,7 +532,7 @@ public class Device implements CloneableObject<Device> {
 
     /**
      * Assign a device family to the device and copy its device defaults: battery type, capacity and low level, dynamic
-     * location, data encryption flag. The family attributes are merged into the device attributes: a missing type is
+     * location, data encryption flag, timezone. The family attributes are merged into the device attributes: a missing type is
      * added, an existing type gets the family keys (the values of a key defined by the family are replaced), the
      * other keys and types of the device are kept.
      * @param family - device family to apply, nothing is done when null
@@ -535,6 +545,7 @@ public class Device implements CloneableObject<Device> {
         this.batteryLowLevel = family.getBatteryLowLevel();
         this.dynamicLocation = family.isDynamicLocation();
         this.dataEncrypted = family.isDataEncrypted();
+        this.timezone = family.getTimezone();
 
         if ( this.attributes == null ) this.attributes = new ArrayList<>();
         for ( DevAttribute fa : family.getAttributes() ) {
@@ -555,6 +566,249 @@ public class Device implements CloneableObject<Device> {
                 existing.getParams().add(kv.clone());
             }
         }
+    }
+
+    // ========================================
+    // Timezone and aggregation time
+
+    // Timezone used when none is defined
+    @Transient
+    public static final String DEFAULT_TIMEZONE = "UTC";
+
+    /**
+     * Compute the aggregation time of a data: the local date and time of the device at the given instant, written as
+     * if it was a UTC time. A search between 00:00 and 24:00 UTC on the aggregation time returns the data of the local
+     * day of every device, whatever its timezone (e.g. Europe/Paris in summer: 2026-07-01 00:00 local = 2026-06-30
+     * 22:00 UTC gets the aggregation time 2026-07-01 00:00).
+     * On a DST change, the local hour repeated in autumn gets the data of 2 real hours, the hour skipped in spring is
+     * empty: hourly aggregates of these days have 2 or 0 hours of data, daily aggregates are 25h / 23h long.
+     * @param utcMs - real date of the data in MS since epoch (UTC)
+     * @param timezone - IANA timezone id, UTC when null, empty or unknown
+     * @return the aggregation time in MS since epoch
+     */
+    public static long toAggregationTimeMs(long utcMs, String timezone) {
+        ZoneId zone;
+        try {
+            zone = ( timezone != null && !timezone.isEmpty() ) ? ZoneId.of(timezone) : ZoneOffset.UTC;
+        } catch (DateTimeException x) {
+            zone = ZoneOffset.UTC;
+        }
+        int offsetS = zone.getRules().getOffset(Instant.ofEpochMilli(utcMs)).getTotalSeconds();
+        return utcMs + offsetS * 1000L;
+    }
+
+    /**
+     * Compute the aggregation time of a data received by this device, see toAggregationTimeMs(utcMs, timezone)
+     * @param utcMs - real date of the data in MS since epoch (UTC)
+     * @return the aggregation time in MS since epoch
+     */
+    public long getAggregationTimeMs(long utcMs) {
+        return toAggregationTimeMs(utcMs, getTimezone());
+    }
+
+    // ========================================
+    // Public id
+
+    // Size of the public id in bytes (16 hex characters)
+    @Transient
+    public static final int PUBLIC_ID_SIZE = 8;
+
+    /**
+     * Generate a new random public id: an hex string of 8 random bytes. Knowing it gives a public access to the device
+     * (not yet implemented). Calling it again replaces the previous id, which is then revoked.
+     * @return the generated public id
+     */
+    public String generatePublicId() {
+        byte[] b = new byte[PUBLIC_ID_SIZE];
+        new SecureRandom().nextBytes(b);
+        this.publicId = HexCodingTools.bytesToHex(b).toLowerCase();
+        return this.publicId;
+    }
+
+    // ========================================
+    // Attributes encryption
+    // The values of the attributes are encrypted with the device key when the device data are encrypted, except when
+    // the key name starts with clear_ or chide_ (kept in clear to be searchable). An encrypted value is prefixed with
+    // $ENC$ so the reading never depends on the current encryption state. Keys starting with hide_ or chide_ are
+    // obfuscated for the users without the device write right.
+
+    @Transient
+    public static final String ENCRYPTED_ATTRIBUTE_PREFIX = "$ENC$";
+    @Transient
+    public static final String HIDDEN_ATTRIBUTE_VALUE = "********";
+
+    /**
+     * True when the attribute key is never encrypted (searchable)
+     * @param key - attribute parameter key
+     * @return true for keys starting with clear_ or chide_
+     */
+    public static boolean isClearAttributeKey(String key) {
+        return key != null && ( key.startsWith("clear_") || key.startsWith("chide_") );
+    }
+
+    /**
+     * True when the attribute value must be obfuscated for the users without the device write right
+     * @param key - attribute parameter key
+     * @return true for keys starting with hide_ or chide_
+     */
+    public static boolean isHiddenAttributeKey(String key) {
+        return key != null && ( key.startsWith("hide_") || key.startsWith("chide_") );
+    }
+
+    /**
+     * True when the attributes values of this device are encrypted on save: data encrypted and device key available
+     * @param devicesKey - devices data encryption key from the configuration file
+     * @return true when the values are encrypted
+     */
+    protected boolean attributesEncrypted(String devicesKey) {
+        return this.dataEncrypted && hasDataEncryptionKey() && devicesKey != null && !devicesKey.isEmpty();
+    }
+
+    /**
+     * Set the attributes of the device from clear values, encrypting them according to the current encryption state
+     * @param clearAttributes - attributes with clear values, copied
+     * @param devicesKey - devices data encryption key from the configuration file
+     * @throws ITParseException - when a value can't be encrypted
+     */
+    public void setClearAttributes(List<DevAttribute> clearAttributes, String devicesKey) throws ITParseException {
+        boolean encrypt = attributesEncrypted(devicesKey);
+        ArrayList<DevAttribute> stored = new ArrayList<>();
+        if ( clearAttributes != null ) {
+            for ( DevAttribute a : clearAttributes ) {
+                DevAttribute n = a.clone();
+                for ( KeyValues kv : n.getParams() ) {
+                    if ( !encrypt || isClearAttributeKey(kv.getKey()) || kv.getValues() == null ) continue;
+                    ArrayList<String> values = new ArrayList<>();
+                    for ( String v : kv.getValues() ) {
+                        values.add( (v == null || v.startsWith(ENCRYPTED_ATTRIBUTE_PREFIX)) ? v : ENCRYPTED_ATTRIBUTE_PREFIX + encrypt(v, devicesKey) );
+                    }
+                    kv.setValues(values);
+                }
+                stored.add(n);
+            }
+        }
+        this.attributes = stored;
+    }
+
+    /**
+     * Get a copy of the attributes with the values decrypted. A value that can't be decrypted is returned empty.
+     * @param devicesKey - devices data encryption key from the configuration file
+     * @param obfuscateHidden - true to replace the values of the hide_ / chide_ keys
+     * @return the decrypted attributes, never null
+     */
+    public ArrayList<DevAttribute> getClearAttributes(String devicesKey, boolean obfuscateHidden) {
+        ArrayList<DevAttribute> r = new ArrayList<>();
+        if ( this.attributes == null ) return r;
+        for ( DevAttribute a : this.attributes ) {
+            DevAttribute n = a.clone();
+            for ( KeyValues kv : n.getParams() ) {
+                if ( kv.getValues() == null ) continue;
+                ArrayList<String> values = new ArrayList<>();
+                for ( String v : kv.getValues() ) {
+                    if ( obfuscateHidden && isHiddenAttributeKey(kv.getKey()) ) {
+                        values.add(HIDDEN_ATTRIBUTE_VALUE);
+                    } else if ( v != null && v.startsWith(ENCRYPTED_ATTRIBUTE_PREFIX) ) {
+                        try {
+                            values.add(decryptString(v.substring(ENCRYPTED_ATTRIBUTE_PREFIX.length()), devicesKey));
+                        } catch (ITParseException x) {
+                            log.error("[devices] Unable to decrypt an attribute value of device {}: {}", id, x.getMessage());
+                            values.add("");
+                        }
+                    } else {
+                        values.add(v);
+                    }
+                }
+                kv.setValues(values);
+            }
+            r.add(n);
+        }
+        return r;
+    }
+
+    /**
+     * Change the data encryption state of the device and convert the device structure data accordingly: the
+     * attributes values and the location are encrypted or decrypted. The data already stored in the data module are
+     * not modified. The device key is created when the encryption is enabled and the device has none.
+     * @param encrypted - new encryption state
+     * @param devicesKey - devices data encryption key from the configuration file
+     * @return true when the state changed
+     * @throws ITParseException - when the data can't be converted (missing or invalid key), the device is unchanged
+     */
+    public boolean switchDataEncryption(boolean encrypted, String devicesKey) throws ITParseException {
+        if ( encrypted == this.dataEncrypted ) return false;
+        if ( devicesKey == null || devicesKey.isEmpty() ) throw new ITParseException("dev-encryption-srvkey-invalid");
+
+        // Read everything in clear with the current state, before changing anything
+        ArrayList<DevAttribute> clearAttributes = getClearAttributes(devicesKey, false);
+        DevLocation clearLocation = getLocation(devicesKey);
+        boolean hadLocation = clearLocation.getLocationMs() > 0
+                && GeolocationTools.isAValidCoordinate(clearLocation.getLatitude(), clearLocation.getLongitude());
+
+        if ( encrypted && !hasDataEncryptionKey() ) createKey();
+
+        // Keep the previous state to restore it on failure, the device is never left half converted
+        ArrayList<DevAttribute> previousAttributes = this.attributes;
+        DevLocation previousLocation = this.location;
+        this.dataEncrypted = encrypted;
+        try {
+            setClearAttributes(clearAttributes, devicesKey);
+            if ( hadLocation ) {
+                // Rewrite the location in the new form, same date, from an empty location so it is not refused as older
+                this.location = new DevLocation();
+                if ( !updateLocation(
+                        clearLocation.getLatitude(),
+                        clearLocation.getLongitude(),
+                        clearLocation.getAltitude(),
+                        (double) clearLocation.getAccuracy(),
+                        clearLocation.getLocationMs(),
+                        devicesKey
+                ) ) {
+                    throw new ITParseException("dev-encryption-failed");
+                }
+            }
+            // Floor and referential follow the new encryption state, even without coordinates
+            if ( this.location != null ) setLocationContext(clearLocation.getFloor(), clearLocation.getReferential(), devicesKey);
+        } catch (ITParseException x) {
+            this.dataEncrypted = !encrypted;
+            this.attributes = previousAttributes;
+            this.location = previousLocation;
+            throw x;
+        }
+        return true;
+    }
+
+    /**
+     * Set the location context (floor and referential, like a building name). They are encrypted with the device key,
+     * prefixed by $ENC$, when the device data are encrypted and both keys exist, otherwise stored in clear. An empty
+     * value stays empty. Altitude and accuracy are not concerned (always in clear).
+     * @param floor - floor, number or name, null for empty
+     * @param referential - building / site name or custom map id, null for empty
+     * @param devicesKey - devices data encryption key from the configuration file
+     * @throws ITParseException - when the encryption fails, the location is unchanged
+     */
+    public void setLocationContext(String floor, String referential, String devicesKey) throws ITParseException {
+        boolean encrypt = attributesEncrypted(devicesKey);
+        String f = ( floor != null ) ? floor : "";
+        String r = ( referential != null ) ? referential : "";
+        // Compute both values before changing the location
+        String storedFloor = ( encrypt && !f.isEmpty() ) ? ENCRYPTED_ATTRIBUTE_PREFIX + encrypt(f, devicesKey) : f;
+        String storedRef = ( encrypt && !r.isEmpty() ) ? ENCRYPTED_ATTRIBUTE_PREFIX + encrypt(r, devicesKey) : r;
+        if ( this.location == null ) this.location = new DevLocation();
+        this.location.setFloor(storedFloor);
+        this.location.setReferential(storedRef);
+    }
+
+    /**
+     * Decrypt a floor / referential value according to its prefix
+     * @param value - stored value, can be null
+     * @param devicesKey - devices data encryption key from the configuration file
+     * @return the clear value, empty when null
+     * @throws ITParseException - when an encrypted value can't be decrypted
+     */
+    protected String decryptLocationText(String value, String devicesKey) throws ITParseException {
+        if ( value == null ) return "";
+        if ( !value.startsWith(ENCRYPTED_ATTRIBUTE_PREFIX) ) return value;
+        return decryptString(value.substring(ENCRYPTED_ATTRIBUTE_PREFIX.length()), devicesKey);
     }
 
     // H3 resolution of the clear hex location (about 3m2) and of the encrypted one (about 1m2)
@@ -632,8 +886,9 @@ public class Device implements CloneableObject<Device> {
      */
     public DevLocation getLocation(String devicesKey) throws ITParseException {
         DevLocation r = ( location != null ) ? location.clone() : new DevLocation();
-        if ( r.getReferential() == null ) r.setReferential("");
-        if ( r.getFloor() == null ) r.setFloor("");
+        // Floor and referential are decrypted according to their own prefix, whatever the coordinates encryption
+        r.setReferential(decryptLocationText(r.getReferential(), devicesKey));
+        r.setFloor(decryptLocationText(r.getFloor(), devicesKey));
         // The hex getter computes the clear hex when missing, null when there is no valid position
         String hex = r.getHexLocation();
         if ( hex == null || !hex.startsWith(ENCRYPTED_LOCATION_PREFIX) ) return r;
@@ -940,6 +1195,15 @@ public class Device implements CloneableObject<Device> {
 
     public void setBatteryLevel(int batteryLevel) {
         this.batteryLevel = batteryLevel;
+    }
+
+    public String getTimezone() {
+        // Devices created before the timezone support are in UTC
+        return ( timezone != null && !timezone.isEmpty() ) ? timezone : DEFAULT_TIMEZONE;
+    }
+
+    public void setTimezone(String timezone) {
+        this.timezone = timezone;
     }
 
     public int getBatteryPercent() {

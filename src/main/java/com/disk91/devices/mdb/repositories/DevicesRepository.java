@@ -30,11 +30,25 @@ import org.springframework.stereotype.Repository;
 import java.util.List;
 
 @Repository
-public interface DevicesRepository extends MongoRepository<Device,String> {
+public interface DevicesRepository extends MongoRepository<Device,String>, DevicesRepositoryCustom {
 
     public Device findOneDeviceById(String id);
 
     public List<Device> findDevicesByDataStreamId(String dataStreamId);
+
+    /**
+     * Get the instances of a master device
+     * @param instanceOfId - master device id
+     * @return the devices instantiated from this device
+     */
+    public List<Device> findDevicesByInstanceOfId(String instanceOfId);
+
+    /**
+     * Get a device by its public id
+     * @param publicId - public id
+     * @return the device, null when not found
+     */
+    public Device findOneDeviceByPublicId(String publicId);
 
 
     @Query(value = "{ 'associatedGroups.groupId': { $in: ?0 } }")

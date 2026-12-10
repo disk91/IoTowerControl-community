@@ -30,4 +30,11 @@ import java.util.List;
 @Repository
 public interface DevicesHistoryRepository extends MongoRepository<DeviceHistory,String> {
         public List<DeviceHistory> findOneDeviceById(String id);
+
+        /**
+         * Get the history entries of a device
+         * @param devId - device id
+         * @return the history entries
+         */
+        public List<DeviceHistory> findDeviceHistoriesByDevId(String devId);
 }
