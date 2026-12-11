@@ -23,6 +23,8 @@ This skill builds the following front-end parts:
 3. **Device list / cross-group search** (optional): devices of all the groups of the user with filters.
 4. **Device detail**: the device in five tabs (overview, technical data, history, alerts, edit), the edit tab being reserved to
    the `ADMIN` role on the device, with the full lifecycle and the current position of the device in it.
+   A **Statistics** tab (frames received / lost, radio quality, real time frames) can be added with the skill
+   `skill_device_statistics` of the capture module.
 
 The user needs at least a device role (`ROLE_DEVICE_READ`, through its global roles or the ACL of a group) to reach
 these parts; the backend decides for each group and each device.
