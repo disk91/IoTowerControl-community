@@ -112,6 +112,7 @@ In general, a device family is read-only for users who are not its creators.
     // Device defaults: copied into the devices when the family is assigned (device auto-creation with the group
     // default family). Changing them does not modify the devices already assigned.
     "batteryType" : "batType",      // type of battery used by the devices (see device structure), default UNKNOWN_BATTERY_TYPE
+                                    // MAINS_POWERED: no battery, capacity and low level forced to 0
     "batteryCapacity" : "number",   // battery capacity in mAh, 0 when unknown
     "batteryLowLevel" : "number",   // battery low level in mV, 0 to apply a default based on the battery type
     "dynamicLocation" : "boolean",  // the device location is updated dynamically from the received positions. Set by the

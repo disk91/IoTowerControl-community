@@ -1414,6 +1414,22 @@ public class DevicesTestsService {
             check("lyon".equals(attributeValue(stored.getAttributes(), "clear_site")), "Attributes updated");
             check(login.equals(stored.getUpdatedBy()), "Update trace");
 
+            // Mains powered: no battery, 100%, no voltage, no capacity, no low level (the values sent are ignored)
+            DeviceUpdateBody mb = new DeviceUpdateBody();
+            mb.setBatteryType(DeviceBatType.MAINS_POWERED);
+            mb.setBatteryCapacity(1500);
+            mb.setBatteryLowLevel(3000);
+            DeviceResponseItf mr = deviceManagementService.updateDevice(login, false, alphaId, mb, req);
+            check(mr.getBatteryType() == DeviceBatType.MAINS_POWERED && mr.getBatteryPercent() == 100 && mr.getBatteryLevel() == 0
+                    && mr.getBatteryCapacity() == 0 && mr.getBatteryLowLevel() == 0, "Mains powered device: 100%, no voltage, no capacity");
+            // Back to a battery: the battery state becomes unknown
+            mb = new DeviceUpdateBody();
+            mb.setBatteryType(DeviceBatType.LITHIUM_ION_3V6);
+            mb.setBatteryCapacity(2600);
+            mr = deviceManagementService.updateDevice(login, false, alphaId, mb, req);
+            check(mr.getBatteryType() == DeviceBatType.LITHIUM_ION_3V6 && mr.getBatteryPercent() == -1 && mr.getBatteryCapacity() == 2600,
+                    "Battery device after mains power: unknown level");
+
             DeviceSearchBody s = new DeviceSearchBody();
             s.setAnyId("ITCDEVEUI00000003");
             check(deviceManagementService.searchDevices(login, false, s, req).getTotal() == 1, "Communication id changed");

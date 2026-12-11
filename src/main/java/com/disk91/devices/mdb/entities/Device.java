@@ -512,6 +512,8 @@ public class Device implements CloneableObject<Device> {
      * @return true when the device has been updated, false when the value is ignored (older, out of range, unit not battery)
      */
     public boolean updateBattery(double value, DeviceFamilyFieldUnit unit, long timeMs) {
+        // A mains powered device has no battery, its state is fixed
+        if ( isMainsPowered() ) return false;
         if ( unit == null || Double.isNaN(value) || Double.isInfinite(value) || timeMs <= 0 ) return false;
         // Keep the latest known value, frames can arrive out of order
         if ( timeMs < batteryUpdateMs ) return false;
@@ -534,6 +536,39 @@ public class Device implements CloneableObject<Device> {
     }
 
     /**
+     * True when the device has no battery because it is powered by the mains
+     * @return true when the battery type is MAINS_POWERED
+     */
+    public boolean isMainsPowered() {
+        return batteryType != null && batteryType.isMainsPowered();
+    }
+
+    /**
+     * Apply the battery rules after a battery type change. A mains powered device has no battery: level 100%, no
+     * voltage, no capacity, no low level. A device leaving the mains power gets an unknown battery state, the fixed
+     * 100% was not a measure.
+     * @param previous - battery type before the change, null when unknown
+     * @return true when a battery value has been modified
+     */
+    public boolean normalizeBattery(DeviceBatType previous) {
+        if ( isMainsPowered() ) {
+            boolean changed = batteryCapacity != 0 || batteryLowLevel != 0 || batteryLevel != 0 || batteryPercent != 100;
+            batteryCapacity = 0;
+            batteryLowLevel = 0;
+            batteryLevel = 0;
+            batteryPercent = 100;
+            return changed;
+        }
+        if ( previous != null && previous.isMainsPowered() ) {
+            batteryPercent = -1;
+            batteryLevel = 0;
+            batteryUpdateMs = 0;
+            return true;
+        }
+        return false;
+    }
+
+    /**
      * Assign a device family to the device and copy its device defaults: battery type, capacity and low level, dynamic
      * location, data encryption flag, timezone. The family attributes are merged into the device attributes: a missing type is
      * added, an existing type gets the family keys (the values of a key defined by the family are replaced), the
@@ -543,9 +578,11 @@ public class Device implements CloneableObject<Device> {
     public void applyFamily(DeviceFamily family) {
         if ( family == null ) return;
         this.familyId = family.getId();
+        DeviceBatType previousType = this.batteryType;
         this.batteryType = family.getBatteryType();
         this.batteryCapacity = family.getBatteryCapacity();
         this.batteryLowLevel = family.getBatteryLowLevel();
+        normalizeBattery(previousType);
         this.dynamicLocation = family.isDynamicLocation();
         this.dataEncrypted = family.isDataEncrypted();
         this.timezone = family.getTimezone();

@@ -103,7 +103,7 @@ public class DeviceFamilyUpdateBody {
     protected DevFamilyHierarchy hierarchy;
 
     @Schema(
-            description = "Device default: type of battery used by the devices, copied into the devices when the family is assigned." + " Null to keep.",
+            description = "Device default: type of battery used by the devices, copied into the devices when the family is assigned. MAINS_POWERED when the devices have no battery (capacity and low level forced to 0)." + " Null to keep.",
             example = "LITHIUM_ION_3V6",
             requiredMode = Schema.RequiredMode.NOT_REQUIRED
     )

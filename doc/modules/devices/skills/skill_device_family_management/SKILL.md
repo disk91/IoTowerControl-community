@@ -421,8 +421,8 @@ The front-end must make this explicit:
 | Input | Type | Rules |
 |---|---|---|
 | Battery type | select | values of `BATTERY_TYPES` (assets), labels from `BATTERY_TYPE_LABELS`, default `UNKNOWN_BATTERY_TYPE` |
-| Battery capacity | number, suffix **mAh** | integer 0 to 10000000, 0 = unknown (hint `dev-family-ui-bat-capacity-help`) |
-| Battery low level | number, suffix **mV** | integer 0 to 100000, 0 = default of the battery type (hint `dev-family-ui-bat-low-help`) |
+| Battery capacity | number, suffix **mAh** | integer 0 to 10000000, 0 = unknown (hint `dev-family-ui-bat-capacity-help`). Hidden when the type is `MAINS_POWERED` |
+| Battery low level | number, suffix **mV** | integer 0 to 100000, 0 = default of the battery type (hint `dev-family-ui-bat-low-help`). Hidden when the type is `MAINS_POWERED` |
 | Dynamic location | toggle | the device location follows the received positions, see below |
 | Data encrypted | toggle | the device data are encrypted |
 | Timezone | searchable select | IANA timezone of the devices (`timezoneOptions()` in the assets), see below |
@@ -613,7 +613,7 @@ families.
 | Decoder type | `object` (implemented), `javascript`, `yaml_std` (not yet implemented) |
 | Aggregation | `none`, `sum`, `avg_min_max`, `min`, `max`, `count`, `count_distinct`, `first`, `last`, `increase`, `counter` — always use the `/aggregations` API for constraints and labels |
 | Unit | about 190 values — always use the `/units` API, never hard-code the list |
-| Battery type | `LITHIUM_POLYMER_3V7`, `LITHIUM_POLYMER_7V4`, `LITHIUM_ION_3V0`, `LITHIUM_ION_3V6`, `NIMH_1V2`, `NIMH_2V4`, `NIMH_3V6`, `NIMH_4V8`, `UNKNOWN_BATTERY_TYPE` (upper case, as is) |
+| Battery type | `LITHIUM_POLYMER_3V7`, `LITHIUM_POLYMER_7V4`, `LITHIUM_ION_3V0`, `LITHIUM_ION_3V6`, `NIMH_1V2`, `NIMH_2V4`, `NIMH_3V6`, `NIMH_4V8`, `UNKNOWN_BATTERY_TYPE`, `MAINS_POWERED` (upper case, as is). `MAINS_POWERED` = no battery, powered by the mains: capacity and low level are forced to 0 by the backend |
 
 ## Validation rules (client-side summary)
 

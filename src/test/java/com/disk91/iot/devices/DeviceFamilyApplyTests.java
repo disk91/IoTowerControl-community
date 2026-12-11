@@ -127,4 +127,40 @@ public class DeviceFamilyApplyTests {
         assertNotNull(d.getAttributes());
         assertTrue(d.getAttributes().isEmpty());
     }
+    @Test
+    public void testMainsPowered() {
+        // Family defaults: no capacity, no low level
+        DeviceFamily f = family();
+        f.setBatteryType(DeviceBatType.MAINS_POWERED);
+        f.normalizeBattery();
+        assertEquals(0, f.getBatteryCapacity());
+        assertEquals(0, f.getBatteryLowLevel());
+
+        // Device: 100%, no voltage, no capacity, no low level, measures ignored
+        Device d = Device.newDevice("test");
+        d.setBatteryLevel(3600);
+        d.applyFamily(family());
+        d.setBatteryCapacity(2600);
+        f.setBatteryCapacity(2600);
+        d.applyFamily(f);
+        assertTrue(d.isMainsPowered());
+        assertEquals(100, d.getBatteryPercent());
+        assertEquals(0, d.getBatteryLevel());
+        assertEquals(0, d.getBatteryCapacity());
+        assertEquals(0, d.getBatteryLowLevel());
+        assertFalse(d.updateBattery(3.1, com.disk91.devices.interfaces.DeviceFamilyFieldUnit.VOLT, 10));
+        assertFalse(d.updateBattery(50, com.disk91.devices.interfaces.DeviceFamilyFieldUnit.PERCENT, 10));
+        assertEquals(100, d.getBatteryPercent());
+        assertFalse(d.normalizeBattery(null));
+
+        // Back to a battery: the state becomes unknown
+        d.applyFamily(family());
+        assertFalse(d.isMainsPowered());
+        assertEquals(-1, d.getBatteryPercent());
+        assertEquals(0, d.getBatteryUpdateMs());
+        assertEquals(2600, d.getBatteryCapacity());
+        assertTrue(d.updateBattery(3.1, com.disk91.devices.interfaces.DeviceFamilyFieldUnit.VOLT, 10));
+        assertEquals(3100, d.getBatteryLevel());
+    }
+
 }

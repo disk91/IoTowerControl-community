@@ -17,7 +17,8 @@ export type DeviceRole = 'READ' | 'WRITE' | 'ADMIN' | 'CONFIG';
 
 export type DeviceBatType =
   | 'LITHIUM_POLYMER_3V7' | 'LITHIUM_POLYMER_7V4' | 'LITHIUM_ION_3V0' | 'LITHIUM_ION_3V6'
-  | 'NIMH_1V2' | 'NIMH_2V4' | 'NIMH_3V6' | 'NIMH_4V8' | 'UNKNOWN_BATTERY_TYPE';
+  | 'NIMH_1V2' | 'NIMH_2V4' | 'NIMH_3V6' | 'NIMH_4V8' | 'UNKNOWN_BATTERY_TYPE'
+  | 'MAINS_POWERED';  // no battery, powered by the mains: percent always 100, no voltage, no capacity, no low level
 
 export interface KeyValues { key: string; values: string[] }
 export interface DevAttribute { type: string; params: KeyValues[] }
@@ -47,8 +48,9 @@ export interface DeviceListElement {
   subState: number;         // bitfield, see SUB_STATES
   devStateDateMs: number;
   lastSeenDateMs: number;
+  batteryType?: DeviceBatType; // MAINS_POWERED = no battery
   batteryLevel: number;     // mV, 0 = unknown
-  batteryPercent: number;   // %, -1 = unknown
+  batteryPercent: number;   // %, -1 = unknown, always 100 when MAINS_POWERED
   batteryLowLevel: number;  // mV, 0 = unknown
   customerId?: string;
   tags: string[];
@@ -336,12 +338,17 @@ export const BATTERY_TYPE_LABELS: Record<DeviceBatType, string> = {
   NIMH_3V6: 'dev-family-ui-bat-type-nimh_3v6',
   NIMH_4V8: 'dev-family-ui-bat-type-nimh_4v8',
   UNKNOWN_BATTERY_TYPE: 'dev-family-ui-bat-type-unknown_battery_type',
+  MAINS_POWERED: 'dev-family-ui-bat-type-mains_powered',
 };
 
+export const isMainsPowered = (t: DeviceBatType | null | undefined) => t === 'MAINS_POWERED';
+
 // Color from the known low level of the device: red <= low, orange <= low + 10 %, green above;
-// without low level the percentage decides (red <= 10 %, orange <= 20 %); grey without measure
-export type BatteryLevel = 'unknown' | 'low' | 'warning' | 'ok';
-export function batteryStatus(d: { batteryLevel: number; batteryPercent: number; batteryLowLevel: number }) {
+// without low level the percentage decides (red <= 10 %, orange <= 20 %); grey without measure.
+// A mains powered device has no battery: plug icon and "mains" label, never low.
+export type BatteryLevel = 'unknown' | 'low' | 'warning' | 'ok' | 'mains';
+export function batteryStatus(d: { batteryType?: DeviceBatType; batteryLevel: number; batteryPercent: number; batteryLowLevel: number }) {
+  if (isMainsPowered(d.batteryType)) return { text: 'dev-device-ui-bat-mains', level: 'mains' as BatteryLevel, low: false, i18n: true };
   const hasMv = d.batteryLevel > 0;
   const hasPct = d.batteryPercent >= 0;
   let level: BatteryLevel = 'unknown';
@@ -353,9 +360,11 @@ export function batteryStatus(d: { batteryLevel: number; batteryPercent: number;
     level = 'ok';
   }
   const text = hasPct ? `${d.batteryPercent} %` : hasMv ? `${d.batteryLevel} mV` : '-';
-  return { text, level, low: level === 'low' };
+  return { text, level, low: level === 'low', i18n: false };
 }
-export const BATTERY_COLOR: Record<BatteryLevel, string> = { unknown: 'neutral', low: 'error', warning: 'warning', ok: 'success' };
+export const BATTERY_COLOR: Record<BatteryLevel, string> = { unknown: 'neutral', low: 'error', warning: 'warning', ok: 'success', mains: 'info' };
+// text is an i18n key when i18n is true (mains powered), a value otherwise
+export const BATTERY_ICON = (level: BatteryLevel) => level === 'mains' ? 'i-lucide-plug' : 'i-lucide-battery';
 ```
 
 ### Attributes

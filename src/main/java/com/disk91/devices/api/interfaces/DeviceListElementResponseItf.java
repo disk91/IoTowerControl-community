@@ -20,6 +20,7 @@
 
 package com.disk91.devices.api.interfaces;
 
+import com.disk91.devices.interfaces.DeviceBatType;
 import com.disk91.devices.interfaces.DeviceRole;
 import com.disk91.devices.mdb.entities.sub.DevAttribute;
 import com.disk91.devices.mdb.entities.sub.DevLocation;
@@ -104,6 +105,13 @@ public class DeviceListElementResponseItf {
     protected long lastSeenDateMs;
 
     @Schema(
+            description = "Battery type, MAINS_POWERED when the device has no battery (percent always 100, no voltage)",
+            example = "LITHIUM_ION_3V6",
+            requiredMode = Schema.RequiredMode.NOT_REQUIRED
+    )
+    protected DeviceBatType batteryType;
+
+    @Schema(
             description = "Last battery level in mV, 0 when unknown",
             example = "3600",
             requiredMode = Schema.RequiredMode.NOT_REQUIRED
@@ -111,7 +119,7 @@ public class DeviceListElementResponseItf {
     protected int batteryLevel;
 
     @Schema(
-            description = "Last battery level in percent, -1 when unknown",
+            description = "Last battery level in percent, -1 when unknown, always 100 for a MAINS_POWERED device",
             example = "80",
             requiredMode = Schema.RequiredMode.NOT_REQUIRED
     )
@@ -252,6 +260,14 @@ public class DeviceListElementResponseItf {
 
     public void setLastSeenDateMs(long lastSeenDateMs) {
         this.lastSeenDateMs = lastSeenDateMs;
+    }
+
+    public DeviceBatType getBatteryType() {
+        return batteryType;
+    }
+
+    public void setBatteryType(DeviceBatType batteryType) {
+        this.batteryType = batteryType;
     }
 
     public int getBatteryLevel() {

@@ -105,7 +105,7 @@ public class DeviceUpdateBody {
     protected String fuotaProtocolId;
 
     @Schema(
-            description = "Battery type",
+            description = "Battery type, MAINS_POWERED when the device has no battery (capacity and low level are then ignored, the level is 100%)",
             example = "LITHIUM_ION_3V6",
             requiredMode = Schema.RequiredMode.NOT_REQUIRED
     )

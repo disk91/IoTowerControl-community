@@ -227,7 +227,7 @@ of {total} devices") and offer the full device list / search to reach the others
 | Family | `familyName` (link to the family page when the user can see it). |
 | State | Badge `dev-state-<state>` with the phase color + sub-state chips. Deleted devices are greyed. |
 | Last seen | `lastSeenDateMs` relative ("5 min ago"), "never" when 0. |
-| Battery | `batteryPercent` gauge when ≥ 0, else `batteryLevel` mV when > 0, red when `batteryLevel <= batteryLowLevel` (and low level > 0). |
+| Battery | `batteryType` `MAINS_POWERED`: plug icon + `dev-device-ui-bat-mains`, no gauge (no battery). Otherwise `batteryPercent` gauge when ≥ 0, else `batteryLevel` mV when > 0, red when `batteryLevel <= batteryLowLevel` (and low level > 0). Use `batteryStatus()` (assets). |
 | Customer id | `customerId`. |
 | Groups | `associatedGroups` names as chips (only the groups of the user are returned). |
 | Actions | View (always), Edit (`ADMIN`), Delete (`ADMIN`, not for deleted devices). |
@@ -364,7 +364,10 @@ decrypted.
 - **Device family**: picker among the families accessible to the user (reuse the family search of the device family
   skill). Note under it: `dev-device-ui-family-defaults-note` (the family defaults are not applied again).
 - **Hardware version** (editable), **FUOTA protocol** (displayed **greyed / disabled**, not editable for now).
-- **Battery**: type (select with the battery type labels), capacity (mAh), low level (mV).
+- **Battery**: type (select with the battery type labels), capacity (mAh), low level (mV). With `MAINS_POWERED` (no
+  battery, powered by the mains) hide capacity and low level, show `dev-device-ui-bat-mains-note`, do not send them
+  (ignored by the backend); the battery measure shows the plug, never a 100 % gauge. Leaving `MAINS_POWERED` makes the
+  battery level unknown until the next measure.
 - **Timezone**: searchable select of the IANA zones (`Intl.supportedValuesOf('timeZone')` + `UTC`).
 - **Billing group**: empty or one of the groups where the user is group admin / local group admin; "none" to remove
   (sends `""`). A billing group not visible to the user is returned empty: show "not visible" when the device had one.
