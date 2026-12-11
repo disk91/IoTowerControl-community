@@ -31,7 +31,6 @@ import com.disk91.common.tools.exceptions.ITNotFoundException;
 import com.disk91.common.tools.exceptions.ITParseException;
 import com.disk91.common.tools.exceptions.ITRightException;
 import com.disk91.devices.mdb.entities.Device;
-import com.disk91.devices.mdb.entities.sub.DevAttribute;
 import com.disk91.devices.services.DeviceManagementService;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
@@ -214,21 +213,12 @@ public class CaptureDeviceStatsService {
     }
 
     /**
-     * Create an empty statistics object, the frame counter of a Sigfox device is a 12 bits sequence number
+     * Create an empty statistics object
      * @param d - device
      * @return the statistics object
      */
     protected DeviceStats newStats(Device d) {
-        boolean seq12 = false;
-        if ( d.getCommunicationIds() != null ) {
-            for ( DevAttribute a : d.getCommunicationIds() ) {
-                if ( a.getType() != null && a.getType().equalsIgnoreCase("sigfox") ) {
-                    seq12 = true;
-                    break;
-                }
-            }
-        }
-        return new DeviceStats(d.getId(), bucketMs, bucketCount, seq12, captureConfig.getCaptureStatsFcntMaxGap());
+        return new DeviceStats(d.getId(), bucketMs, bucketCount);
     }
 
     /**

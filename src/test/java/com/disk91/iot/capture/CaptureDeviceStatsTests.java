@@ -50,30 +50,26 @@ public class CaptureDeviceStatsTests {
     @Test
     public void testLostBetween() {
         // Nothing known, same counter (retransmission)
-        assertEquals(0, DeviceStats.lostBetween(-1, 5, false, 1000));
-        assertEquals(0, DeviceStats.lostBetween(5, 5, false, 1000));
-        // Consecutive and gap
-        assertEquals(0, DeviceStats.lostBetween(1, 2, false, 1000));
-        assertEquals(1, DeviceStats.lostBetween(1, 3, false, 1000));
-        assertEquals(1000, DeviceStats.lostBetween(0, 1001, false, 1000));
-        // Reset (join / reboot): the counters before the new value are lost
-        assertEquals(0, DeviceStats.lostBetween(250, 0, false, 1000));
-        assertEquals(3, DeviceStats.lostBetween(250, 3, false, 1000));
-        // Too large jump: reset, nothing counted when the new value is large
-        assertEquals(0, DeviceStats.lostBetween(1, 50_000, false, 1000));
-        assertEquals(500, DeviceStats.lostBetween(10_000, 500, false, 1000));
-        // Sigfox 12 bits roll over: 4094 -> 1 loses 4095 and 0
-        assertEquals(2, DeviceStats.lostBetween(4094, 1, true, 1000));
-        assertEquals(0, DeviceStats.lostBetween(4095, 0, true, 1000));
-        // Not a roll over for LoRaWAN: reset
-        assertEquals(1, DeviceStats.lostBetween(4094, 1, false, 1000));
-        // Sigfox going down far from the roll over: reset
-        assertEquals(10, DeviceStats.lostBetween(2000, 10, true, 1000));
+        assertEquals(0, DeviceStats.lostBetween(-1, 5));
+        assertEquals(0, DeviceStats.lostBetween(5, -1));
+        assertEquals(0, DeviceStats.lostBetween(5, 5));
+        // Consecutive and gaps, many frames may be lost
+        assertEquals(0, DeviceStats.lostBetween(1, 2));
+        assertEquals(1, DeviceStats.lostBetween(1, 3));
+        assertEquals(1000, DeviceStats.lostBetween(0, 1001));
+        assertEquals(49_998, DeviceStats.lostBetween(1, 50_000));
+        // Counter going down whatever its size (12 / 16 / 32 bits): roll over or reset, 0..new-1 are lost
+        assertEquals(0, DeviceStats.lostBetween(4095, 0));
+        assertEquals(1, DeviceStats.lostBetween(4094, 1));
+        assertEquals(3, DeviceStats.lostBetween(65_535, 3));
+        assertEquals(0, DeviceStats.lostBetween(4_294_967_295L, 0));
+        assertEquals(3, DeviceStats.lostBetween(250, 3));
+        assertEquals(500, DeviceStats.lostBetween(10_000, 500));
     }
 
     @Test
     public void testBucketsAndWindow() {
-        DeviceStats st = new DeviceStats("d", BUCKET, 144, false, 1000);
+        DeviceStats st = new DeviceStats("d", BUCKET, 144);
         long now = T0 + 25 * MIN;
         assertEquals(T0 + 20 * MIN, st.bucketStart(now));
         assertEquals(T0 + 20 * MIN - 143 * BUCKET, st.windowStart(now));
@@ -105,7 +101,7 @@ public class CaptureDeviceStatsTests {
 
     @Test
     public void testIncrementalRefresh() {
-        DeviceStats st = new DeviceStats("d", BUCKET, 144, false, 1000);
+        DeviceStats st = new DeviceStats("d", BUCKET, 144);
         long now = T0 + 25 * MIN;
         ArrayList<StatsFrame> f = new ArrayList<>();
         f.add(frame(T0 + 1 * MIN, 10));
@@ -145,7 +141,7 @@ public class CaptureDeviceStatsTests {
 
     @Test
     public void testRadioAggregation() {
-        DeviceStats st = new DeviceStats("d", BUCKET, 6, false, 1000);
+        DeviceStats st = new DeviceStats("d", BUCKET, 6);
         long now = T0 + 5 * MIN;
         ArrayList<StatsFrame> f = new ArrayList<>();
         f.add(radio(T0 + MIN, 1, 2, -110, 2.0, -112.0));
