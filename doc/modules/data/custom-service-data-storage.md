@@ -3,6 +3,9 @@
 How a custom service stores data points of a device (data coming from another source, values computed from other
 data) in the non aggregated data of the data module, the same way as the values extracted from the frames.
 
+A skill for writing such a service (rules, reading functions, pivot processor chain, complete example):
+[skill_custom_data_storage](skills/skill_custom_data_storage/SKILL.md).
+
 ## Usage
 
 `DataStoreService` (`com.disk91.data.services.DataStoreService`) is the single entry point to store data points of a

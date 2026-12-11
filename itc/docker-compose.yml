@@ -58,6 +58,7 @@ services:
       - COMMON_FIREBASE_ENABLED=false
       - COMMON_FIREBASE_JSONKEY_PATH=configuration/firebase.json
       - FILES_SIGNATURE_SECRET=${ITC_FILES_SIGNATURE_SECRET}
+      - DATA_RAW_RETENTION_DAYS=${ITC_DATA_RAW_RETENTION_DAYS:-0}
     ports:
       - "127.0.0.1:8091:8081"
     networks:

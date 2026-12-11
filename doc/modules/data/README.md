@@ -221,7 +221,7 @@ processor yet.
 decoded data processor uses it, and so can any custom service storing data coming from another source or computed
 from other data. It also reads the values of a field of a device (latest, last n, period) for the custom services,
 and the data query API reads through it. The points are described with `DataStorePoint` (`com.disk91.data.interfaces`). Usage, rules and
-errors: [Custom service data storage](custom-service-data-storage.md).
+errors: [Custom service data storage](custom-service-data-storage.md), skill [skill_custom_data_storage](skills/skill_custom_data_storage/SKILL.md).
 
 ### Storage
 
