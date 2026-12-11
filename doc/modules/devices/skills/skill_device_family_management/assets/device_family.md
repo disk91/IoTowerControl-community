@@ -62,7 +62,7 @@ export interface DeviceFamilyGroup {
 /** Battery types, JSON values as is (upper case), labels in BATTERY_TYPE_LABELS */
 export const BATTERY_TYPES = [
     'LITHIUM_POLYMER_3V7', 'LITHIUM_POLYMER_7V4', 'LITHIUM_ION_3V0', 'LITHIUM_ION_3V6',
-    'NIMH_1V2', 'NIMH_2V4', 'NIMH_3V6', 'NIMH_4V8', 'UNKNOWN_BATTERY_TYPE',
+    'NIMH_1V2', 'NIMH_2V4', 'NIMH_3V6', 'NIMH_4V8', 'UNKNOWN_BATTERY_TYPE', 'MAINS_POWERED',
 ] as const;
 export type DeviceBatType = typeof BATTERY_TYPES[number];
 
@@ -77,7 +77,11 @@ export const BATTERY_TYPE_LABELS: Record<DeviceBatType, string> = {
     NIMH_3V6: 'dev-family-ui-bat-type-nimh_3v6',
     NIMH_4V8: 'dev-family-ui-bat-type-nimh_4v8',
     UNKNOWN_BATTERY_TYPE: 'dev-family-ui-bat-type-unknown_battery_type',
+    MAINS_POWERED: 'dev-family-ui-bat-type-mains_powered',
 };
+
+/** No battery: the device is powered by the mains, capacity and low level are meaningless (forced to 0 by the backend) */
+export const isMainsPowered = (t: DeviceBatType | null | undefined) => t === 'MAINS_POWERED';
 
 /** Device attribute: a type with key / values parameters */
 export interface DevAttribute {

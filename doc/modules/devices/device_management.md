@@ -129,6 +129,10 @@ before any change; nothing is saved when one is invalid.
 - `name` (required when given, same length as the family names), `description`, `icon` (same catalog as the families, only the format and the XSS
   protection are verified), `firmwareVersion`, `hardwareVersion`, `fuotaProtocolId`.
 - `batteryType`, `batteryCapacity` (mAh), `batteryLowLevel` (mV), `timezone`: same rules as the device family.
+  `MAINS_POWERED` (no battery, powered by the mains): `batteryPercent` is set to 100, `batteryLevel`,
+  `batteryCapacity` and `batteryLowLevel` to 0, the capacity and low level sent are ignored and the battery measures
+  received are ignored. Changing to another type resets the battery state to unknown (`batteryPercent` -1,
+  `batteryLevel` 0). The list elements also return `batteryType`.
 - `billingGroupId`: empty to remove; a new value requires the group admin role on this group.
 - `dynamicLocation`; `location` only when the location is not dynamic (the value of the request is considered when
   both are sent). The location body completes the whole `DevLocation` structure:

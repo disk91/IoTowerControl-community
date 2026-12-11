@@ -87,7 +87,7 @@ public class DeviceFamilyResponseItf {
     protected DevFamilyHierarchy hierarchy;
 
     @Schema(
-            description = "Device default: type of battery used by the devices, copied into the devices when the family is assigned.",
+            description = "Device default: type of battery used by the devices, copied into the devices when the family is assigned. MAINS_POWERED when the devices have no battery.",
             example = "LITHIUM_ION_3V6",
             requiredMode = Schema.RequiredMode.NOT_REQUIRED
     )

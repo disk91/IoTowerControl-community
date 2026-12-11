@@ -32,6 +32,7 @@ import com.disk91.common.tools.exceptions.ITRightException;
 import com.disk91.devices.api.interfaces.*;
 import com.disk91.devices.config.ActionCatalog;
 import com.disk91.devices.config.DevicesConfig;
+import com.disk91.devices.interfaces.DeviceBatType;
 import com.disk91.devices.interfaces.DeviceFilter;
 import com.disk91.devices.interfaces.DeviceSort;
 import com.disk91.devices.interfaces.DeviceRole;
@@ -324,6 +325,7 @@ public class DeviceManagementService {
         e.setSubState(( d.getSubState() != null ) ? d.getSubState().getSubState() : 0);
         e.setDevStateDateMs(d.getDevStateDateMs());
         e.setLastSeenDateMs(d.getLastSeenDateMs());
+        e.setBatteryType(d.getBatteryType());
         e.setBatteryLevel(d.getBatteryLevel());
         e.setBatteryPercent(d.getBatteryPercent());
         e.setBatteryLowLevel(d.getBatteryLowLevel());
@@ -1154,9 +1156,13 @@ public class DeviceManagementService {
             if ( firmware != null && !firmware.equals(d.getFirmwareVersion()) ) { d.setFirmwareVersion(firmware); changes.add("firmwareVersion"); }
             if ( hardware != null && !hardware.equals(d.getHardwareVersion()) ) { d.setHardwareVersion(hardware); changes.add("hardwareVersion"); }
             if ( fuota != null && !fuota.equals(d.getFuotaProtocolId()) ) { d.setFuotaProtocolId(fuota); changes.add("fuotaProtocolId"); }
+            DeviceBatType previousBatteryType = d.getBatteryType();
             if ( body.getBatteryType() != null && body.getBatteryType() != d.getBatteryType() ) { d.setBatteryType(body.getBatteryType()); changes.add("batteryType"); }
-            if ( batteryCapacity != null && batteryCapacity != d.getBatteryCapacity() ) { d.setBatteryCapacity(batteryCapacity); changes.add("batteryCapacity"); }
-            if ( batteryLowLevel != null && batteryLowLevel != d.getBatteryLowLevel() ) { d.setBatteryLowLevel(batteryLowLevel); changes.add("batteryLowLevel"); }
+            // A mains powered device has no battery: 100%, no voltage, capacity or low level, the values sent are ignored
+            boolean mains = d.isMainsPowered();
+            if ( !mains && batteryCapacity != null && batteryCapacity != d.getBatteryCapacity() ) { d.setBatteryCapacity(batteryCapacity); changes.add("batteryCapacity"); }
+            if ( !mains && batteryLowLevel != null && batteryLowLevel != d.getBatteryLowLevel() ) { d.setBatteryLowLevel(batteryLowLevel); changes.add("batteryLowLevel"); }
+            if ( d.normalizeBattery(( previousBatteryType != d.getBatteryType() ) ? previousBatteryType : null) ) changes.add("batteryState");
             if ( timezone != null && !timezone.equals(d.getTimezone()) ) { d.setTimezone(timezone); changes.add("timezone"); }
             if ( billingGroupId != null && !billingGroupId.equals(( d.getBillingGroupId() != null ) ? d.getBillingGroupId() : "") ) {
                 d.setBillingGroupId(billingGroupId);

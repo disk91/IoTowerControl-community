@@ -735,6 +735,7 @@ public class DeviceFamilyService {
         f.setBatteryType( (body.getBatteryType() != null) ? body.getBatteryType() : DeviceBatType.UNKNOWN_BATTERY_TYPE );
         f.setBatteryCapacity(validateBatteryCapacity(body.getBatteryCapacity()));
         f.setBatteryLowLevel(validateBatteryLowLevel(body.getBatteryLowLevel()));
+        f.normalizeBattery();
         f.setDynamicLocation(body.isDynamicLocation());
         f.setDataEncrypted(body.isDataEncrypted());
         f.setAttributes(validateAttributes(body.getAttributes(), requester));
@@ -824,6 +825,8 @@ public class DeviceFamilyService {
         if ( body.getBatteryType() != null ) f.setBatteryType(body.getBatteryType());
         if ( body.getBatteryCapacity() != null ) f.setBatteryCapacity(validateBatteryCapacity(body.getBatteryCapacity()));
         if ( body.getBatteryLowLevel() != null ) f.setBatteryLowLevel(validateBatteryLowLevel(body.getBatteryLowLevel()));
+        // A mains powered device has no capacity and no low level
+        f.normalizeBattery();
         if ( body.getDynamicLocation() != null ) f.setDynamicLocation(body.getDynamicLocation());
         if ( body.getDataEncrypted() != null ) f.setDataEncrypted(body.getDataEncrypted());
         if ( body.getAttributes() != null ) f.setAttributes(validateAttributes(body.getAttributes(), requester));

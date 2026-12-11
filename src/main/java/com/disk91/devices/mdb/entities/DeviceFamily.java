@@ -372,6 +372,16 @@ public class DeviceFamily implements CloneableObject<DeviceFamily> {
         this.updateBy = updateBy;
     }
 
+    /**
+     * Apply the battery rules of the device defaults: a mains powered device has no battery capacity and no low level
+     */
+    public void normalizeBattery() {
+        if ( getBatteryType().isMainsPowered() ) {
+            batteryCapacity = 0;
+            batteryLowLevel = 0;
+        }
+    }
+
     public DeviceBatType getBatteryType() {
         // Families created before the device defaults have no battery type
         return ( batteryType != null ) ? batteryType : DeviceBatType.UNKNOWN_BATTERY_TYPE;

@@ -59,6 +59,10 @@ The device data structure is defined as follows:
                                   // (Device.getAggregationTimeMs, see the data module)
   
   "batteryType" : "batType",      // type of battery used in the device, this allows some autonomy calculation
+                                  // MAINS_POWERED: no battery, the device is powered by the mains. batteryPercent is
+                                  // always 100, batteryLevel, batteryCapacity and batteryLowLevel are 0 (no voltage,
+                                  // no capacity) and the battery measures received are ignored. Leaving MAINS_POWERED
+                                  // resets the battery state to unknown (batteryPercent -1)
   "batteryCapacity" : "number",   // capacity of the battery used in the device, this allows some autonomy calculation, in mAh
   "batteryLowLevel" : "number",   // low level of the battery used in the device, when 0, a default base on type applies, in mV
   "batteryLevel" : "number",      // level of the battery used in the device, in mV

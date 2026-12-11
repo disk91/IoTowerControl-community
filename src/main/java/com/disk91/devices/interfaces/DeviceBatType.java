@@ -10,4 +10,14 @@ public enum DeviceBatType {
     NIMH_3V6,
     NIMH_4V8,
     UNKNOWN_BATTERY_TYPE,
+    // No battery, the device is powered by the mains: always 100%, no voltage, no capacity, no low level
+    MAINS_POWERED;
+
+    /**
+     * True when the device has no battery because it is powered by the mains
+     * @return true for MAINS_POWERED
+     */
+    public boolean isMainsPowered() {
+        return this == MAINS_POWERED;
+    }
 }
