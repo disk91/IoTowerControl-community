@@ -118,7 +118,7 @@ public class Data {
                                     .append("bucketRoundingSeconds", span));
                     if ( retention > 0 ) create.append("expireAfterSeconds", retention);
                     db.runCommand(create);
-                    log.info("[data] Time series collection {} created (bucket {}h, retention {}d)", name, span / 3600, retention / 86_400);
+                    log.info("[data] Time series collection {} created (bucket {}h, retention {})", name, span / 3600, retentionLabel(retention));
                     continue;
                 }
                 updateCollection(db, name, info, span, retention);
@@ -145,7 +145,7 @@ public class Data {
         long current = ( exp instanceof Number n ) ? n.longValue() : 0;
         if ( current != retention ) {
             db.runCommand(new Document("collMod", name).append("expireAfterSeconds", ( retention > 0 ) ? retention : "off"));
-            log.info("[data] Retention of {} changed to {}d", name, retention / 86_400);
+            log.info("[data] Retention of {} changed to {}", name, retentionLabel(retention));
         }
 
         Document ts = options.get("timeseries", Document.class);
@@ -158,6 +158,15 @@ public class Data {
         } else if ( span < currentSpan ) {
             log.warn("[data] Bucket span of {} can't be reduced ({}h kept)", name, currentSpan / 3600);
         }
+    }
+
+    /**
+     * Readable retention for the logs
+     * @param retention - retention in seconds, 0 for none
+     * @return "<n>d", or "none (kept forever)"
+     */
+    protected static String retentionLabel(long retention) {
+        return ( retention > 0 ) ? ( retention / 86_400 ) + "d" : "none (kept forever)";
     }
 
     /**
