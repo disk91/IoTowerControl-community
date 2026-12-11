@@ -432,9 +432,12 @@ public class Device implements CloneableObject<Device> {
         u.setVersion(version);
         u.setInstanceOfId(instanceOfId);
         u.setPublicId(publicId);
+        // Devices stored without some lists (older or partial documents) are cloned with empty lists
         u.setHardwareIds(new ArrayList<>());
-        for (DevHardwareId hardwareId : hardwareIds) {
-            u.getHardwareIds().add(hardwareId.clone());
+        if ( hardwareIds != null ) {
+            for (DevHardwareId hardwareId : hardwareIds) {
+                u.getHardwareIds().add(hardwareId.clone());
+            }
         }
         u.setNearFieldId(nearFieldId);
         u.setCustomerId(customerId);
@@ -478,20 +481,26 @@ public class Device implements CloneableObject<Device> {
         u.setBillingPeriodEndMs(billingPeriodEndMs);
         u.setBillingGroupId(billingGroupId);
         u.setDynamicLocation(dynamicLocation);
-        u.setLocation(location.clone());
+        u.setLocation(( location != null ) ? location.clone() : null);
         u.setDataEncrypted(dataEncrypted);
         u.setDataEncryptionKey(( dataEncryptionKey != null ) ? dataEncryptionKey.clone() : null);
         u.setCommunicationIds(new ArrayList<>());
-        for (DevAttribute communicationId : communicationIds) {
-            u.getCommunicationIds().add(communicationId.clone());
+        if ( communicationIds != null ) {
+            for (DevAttribute communicationId : communicationIds) {
+                u.getCommunicationIds().add(communicationId.clone());
+            }
         }
         u.setAttributes(new ArrayList<>());
-        for (DevAttribute attribute : attributes) {
-            u.getAttributes().add(attribute.clone());
+        if ( attributes != null ) {
+            for (DevAttribute attribute : attributes) {
+                u.getAttributes().add(attribute.clone());
+            }
         }
         u.setAssociatedGroups(new ArrayList<>());
-        for (DevGroupAssociated group : associatedGroups) {
-            u.getAssociatedGroups().add(group.clone());
+        if ( associatedGroups != null ) {
+            for (DevGroupAssociated group : associatedGroups) {
+                u.getAssociatedGroups().add(group.clone());
+            }
         }
         return u;
     }

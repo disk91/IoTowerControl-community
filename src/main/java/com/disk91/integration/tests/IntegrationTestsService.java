@@ -87,7 +87,9 @@ public class IntegrationTestsService {
             Now.sleep(1_000);
             commonTestsService.info("...");
         }
-        Now.sleep(1_000);
+        // Purge again the processed messages: the first garbage may run before the end of the processing
+        integrationService.forceInMemoryGarbage();
+        Now.sleep(1_500);
         // Check the metrics
         if ( integrationService.getIntegrationRequest().get().longValue() != initialMessages+10 ) {
             commonTestsService.error("[integration] only {} message received / {}",integrationService.getIntegrationRequest().get().longValue(), initialMessages+10);
@@ -116,7 +118,9 @@ public class IntegrationTestsService {
             Now.sleep(1_000);
             commonTestsService.info("...");
         }
-        Now.sleep(1_000);
+        // Purge again the processed messages: the first garbage may run before the end of the processing
+        integrationService.forceInMemoryGarbage();
+        Now.sleep(1_500);
         // Check the metrics
         if ( integrationService.getIntegrationRequest().get().longValue() != initialMessages + 20 ) {
             commonTestsService.error("[integration] only {} message received / {}",integrationService.getIntegrationRequest().get().longValue(), initialMessages+20);

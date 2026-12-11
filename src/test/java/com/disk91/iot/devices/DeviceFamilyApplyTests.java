@@ -163,4 +163,20 @@ public class DeviceFamilyApplyTests {
         assertEquals(3100, d.getBatteryLevel());
     }
 
+    @Test
+    public void testCloneWithMissingLists() {
+        // Partial documents (stored without some lists) must be cloned, the device cache clones every device read
+        Device d = Device.newDevice("test");
+        d.setHardwareIds(null);
+        d.setCommunicationIds(null);
+        d.setAttributes(null);
+        d.setAssociatedGroups(null);
+        d.setLocation(null);
+        Device c = d.clone();
+        assertTrue(c.getHardwareIds().isEmpty());
+        assertTrue(c.getCommunicationIds().isEmpty());
+        assertTrue(c.getAttributes().isEmpty());
+        assertTrue(c.getAssociatedGroups().isEmpty());
+    }
+
 }
