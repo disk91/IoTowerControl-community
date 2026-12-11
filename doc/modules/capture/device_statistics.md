@@ -84,12 +84,12 @@ For each frame (ordered by reception time, then frame counter):
   stations, number of stations, **theoretical noise floor** = RSSI - SNR of the station with the best RSSI;
 - **lost frames**, from the uplink frame counter (`metadata.frameCounterUp`) compared with the previous frame:
   - same counter: retransmission, nothing lost;
-  - counter increased: the missing counters are lost (1 then 3: 1 lost), when the gap is at most
-    `capture.stats.fcnt.max.gap` (1000);
-  - Sigfox devices (communication id of type `sigfox`): the sequence number is 12 bits, going from 4094 to 1 is a roll
-    over, 4095 and 0 are lost;
-  - otherwise the counter has been reset (join, reboot): the counters before the new value are counted as lost
-    (250 then 3: 0, 1, 2 lost), nothing is counted when the new value is larger than the maximum gap;
+  - counter increased: the missing counters are lost (1 then 3: 1 lost), whatever the gap, many frames may have
+    been lost;
+  - counter decreased: the counter rolled over through zero or has been reset (join, reboot). The counter size depends
+    on the network (12, 16, 32 bits or other) and is not known, so a decrease is the only indication used, even when
+    many frames have been lost. The counters from 0 to the new value are counted as lost (250 then 3: 0, 1, 2 lost;
+    4095 then 0: nothing lost); the frames between the previous value and the unknown maximum can't be counted;
   - the first frame of the window has no previous frame: nothing lost before it.
   The losses are counted in the period of the frame that reveals them. The loss rate is not computed:
   `framesTheoretical = framesReceived + framesLost`, rate = `framesLost / framesTheoretical` on the front-end.
@@ -144,7 +144,6 @@ stream with `fetch` (see the skill).
 | `capture.stats.cache.max.size` | 500 | Devices in the statistics cache |
 | `capture.stats.cache.log.period` | PT24H | Cache state log period |
 | `capture.stats.max.frames` | 50000 | Frames read in one computation |
-| `capture.stats.fcnt.max.gap` | 1000 | Largest counter gap counted as lost frames |
 | `capture.live.poll.ms` | 5000 | Database polling period of the streams |
 | `capture.live.max.duration.s` | 1800 | Maximum duration of a stream |
 | `capture.live.max.per.user` | 3 | Streams per user |

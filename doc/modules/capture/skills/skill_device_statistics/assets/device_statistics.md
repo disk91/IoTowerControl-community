@@ -284,13 +284,14 @@ export const snrLevel = (snr: number | null): 'good' | 'medium' | 'bad' | null =
   snr === null ? null : snr > 0 ? 'good' : snr > -10 ? 'medium' : 'bad';
 export const LEVEL_COLOR = { good: 'success', medium: 'warning', bad: 'error' } as const;
 
-// Frames lost between two consecutive live frames (older, newer), same rules as the backend
-export function frameGap(older: LiveFrame, newer: LiveFrame, sigfox = false, maxGap = 1000): { lost: number; reset: boolean } {
+// Frames lost between two consecutive live frames (older, newer), same rules as the backend.
+// The counter size depends on the network (12, 16, 32 bits...): a counter going down is a roll over / reset,
+// the counters 0..newer-1 are lost.
+export function frameGap(older: LiveFrame, newer: LiveFrame): { lost: number; reset: boolean } {
   const a = older.frameCounter, b = newer.frameCounter;
-  if (a === null || b === null || a === b) return { lost: 0, reset: false };
-  if (b > a && b - a - 1 <= maxGap) return { lost: b - a - 1, reset: false };
-  if (b < a && sigfox && b + 4096 - a - 1 <= maxGap) return { lost: b + 4096 - a - 1, reset: false };
-  return { lost: b <= maxGap ? b : 0, reset: true };
+  if (a === null || b === null || a < 0 || b < 0 || a === b) return { lost: 0, reset: false };
+  if (b > a) return { lost: b - a - 1, reset: false };
+  return { lost: b, reset: true };
 }
 
 // Network to platform delay in ms, null when the network time is unknown
@@ -311,10 +312,4 @@ export function radioSeries(s: DeviceStatsResponse) {
 
 export const fmtDb = (v: number | null, unit: 'dBm' | 'dB', digits = 1) =>
   v === null ? '-' : `${v.toFixed(digits)} ${unit}`;
-
-export const isSigfoxDevice = (communicationIds: { type: string }[]) =>
-  communicationIds.some(c => c.type.toLowerCase() === 'sigfox');
 ```
-
-The device detail (`DeviceResponse.communicationIds` of `skill_device_management`) tells if the device is a Sigfox
-device for `frameGap()`.

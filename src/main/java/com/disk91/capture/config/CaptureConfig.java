@@ -190,12 +190,6 @@ public class CaptureConfig {
         return captureStatsMaxFrames;
     }
 
-    @Value("${capture.stats.fcnt.max.gap:1000}")
-    protected int captureStatsFcntMaxGap;
-    public int getCaptureStatsFcntMaxGap() {
-        return captureStatsFcntMaxGap;
-    }
-
     // -----------------------------------------
     // Device real time frames (SSE)
     // -----------------------------------------

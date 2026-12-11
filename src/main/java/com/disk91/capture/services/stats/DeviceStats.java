@@ -34,9 +34,6 @@ import java.util.TreeMap;
  */
 public class DeviceStats implements CloneableObject<DeviceStats> {
 
-    // Sigfox sequence numbers are 12 bits and roll over after 4095
-    public static final long SEQ12_MODULO = 4096;
-
     /**
      * Aggregated values of one bucket
      */
@@ -116,8 +113,6 @@ public class DeviceStats implements CloneableObject<DeviceStats> {
     protected String deviceId;
     protected long bucketMs;
     protected int bucketCount;
-    protected boolean seq12;
-    protected int maxGap;
     // Last refresh, 0 never computed
     protected long computedAtMs;
     protected boolean truncated;
@@ -128,41 +123,29 @@ public class DeviceStats implements CloneableObject<DeviceStats> {
      * @param deviceId - device id
      * @param bucketMs - bucket duration in ms
      * @param bucketCount - number of buckets of the window
-     * @param seq12 - frame counter is a 12 bits sequence number (Sigfox) with roll over
-     * @param maxGap - largest counter gap counted as lost frames, a larger jump is a reset
      */
-    public DeviceStats(String deviceId, long bucketMs, int bucketCount, boolean seq12, int maxGap) {
+    public DeviceStats(String deviceId, long bucketMs, int bucketCount) {
         this.deviceId = deviceId;
         this.bucketMs = bucketMs;
         this.bucketCount = bucketCount;
-        this.seq12 = seq12;
-        this.maxGap = maxGap;
     }
 
     /**
-     * Number of frames lost between two consecutive frames, from their frame counters.
+     * Number of frames lost between two consecutive frames, from their frame counters. The counter size depends on
+     * the network (12, 16, 32 bits or other) and is not known, so a counter going down is the only indication of a
+     * roll over through zero or a reset (join, reboot), even when many frames have been lost.
      * - same counter: retransmission, nothing lost
-     * - counter increased by less than maxGap: the missing counters are lost
-     * - 12 bits sequence going down: roll over when the gap through 4095 is less than maxGap
-     * - otherwise the counter has been reset (join, reboot): the counters before the new value are lost, nothing
-     *   is counted when the new value is larger than maxGap
+     * - counter going up: the missing counters are lost
+     * - counter going down: roll over / reset, the counters from 0 to the new value are lost (the frames between the
+     *   previous value and the unknown maximum cannot be counted)
      * @param prev - counter of the previous frame, negative when unknown
-     * @param cur - counter of the frame
-     * @param seq12 - 12 bits sequence number with roll over
-     * @param maxGap - largest gap counted as lost frames
+     * @param cur - counter of the frame, negative when unknown
      * @return number of lost frames
      */
-    public static long lostBetween(long prev, long cur, boolean seq12, int maxGap) {
+    public static long lostBetween(long prev, long cur) {
         if ( prev < 0 || cur < 0 || cur == prev ) return 0;
-        if ( cur > prev ) {
-            long gap = cur - prev - 1;
-            if ( gap <= maxGap ) return gap;
-        } else if ( seq12 ) {
-            long gap = cur + SEQ12_MODULO - prev - 1;
-            if ( gap >= 0 && gap <= maxGap ) return gap;
-        }
-        // Counter reset, the frames before the new value were lost
-        return ( cur <= maxGap ) ? cur : 0;
+        if ( cur > prev ) return cur - prev - 1;
+        return cur;
     }
 
     /**
@@ -235,7 +218,7 @@ public class DeviceStats implements CloneableObject<DeviceStats> {
             // A frame dated in the future (clock difference) is counted in the current bucket
             if ( bs > current ) bs = current;
             StatsBucket b = buckets.computeIfAbsent(bs, StatsBucket::new);
-            b.add(f, lostBetween(prev, f.frameCounter(), seq12, maxGap));
+            b.add(f, lostBetween(prev, f.frameCounter()));
             prev = f.frameCounter();
         }
         this.truncated = truncated;
@@ -260,7 +243,7 @@ public class DeviceStats implements CloneableObject<DeviceStats> {
 
     @Override
     public DeviceStats clone() {
-        DeviceStats d = new DeviceStats(deviceId, bucketMs, bucketCount, seq12, maxGap);
+        DeviceStats d = new DeviceStats(deviceId, bucketMs, bucketCount);
         d.computedAtMs = computedAtMs;
         d.truncated = truncated;
         for ( Map.Entry<Long, StatsBucket> e : buckets.entrySet() ) d.buckets.put(e.getKey(), e.getValue().copy());
@@ -273,7 +256,6 @@ public class DeviceStats implements CloneableObject<DeviceStats> {
     public String getDeviceId() { return deviceId; }
     public long getBucketMs() { return bucketMs; }
     public int getBucketCount() { return bucketCount; }
-    public boolean isSeq12() { return seq12; }
     public long getComputedAtMs() { return computedAtMs; }
     public boolean isTruncated() { return truncated; }
 
