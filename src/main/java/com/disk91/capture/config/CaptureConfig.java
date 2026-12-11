@@ -150,4 +150,90 @@ public class CaptureConfig {
         return captureIngestMetaUpdatePeriodMin;
     }
 
+    // -----------------------------------------
+    // Device statistics
+    // -----------------------------------------
+
+    @Value("${capture.stats.window.hours:24}")
+    protected int captureStatsWindowHours;
+    public int getCaptureStatsWindowHours() {
+        return captureStatsWindowHours;
+    }
+
+    @Value("${capture.stats.bucket.minutes:10}")
+    protected int captureStatsBucketMinutes;
+    public int getCaptureStatsBucketMinutes() {
+        return captureStatsBucketMinutes;
+    }
+
+    @Value("${capture.stats.refresh.minutes:5}")
+    protected int captureStatsRefreshMinutes;
+    public int getCaptureStatsRefreshMinutes() {
+        return captureStatsRefreshMinutes;
+    }
+
+    @Value("${capture.stats.cache.max.size:500}")
+    protected int captureStatsCacheMaxSize;
+    public int getCaptureStatsCacheMaxSize() {
+        return captureStatsCacheMaxSize;
+    }
+
+    @Value("${capture.stats.cache.log.period:PT24H}")
+    protected String captureStatsCacheLogPeriod;
+    public String getCaptureStatsCacheLogPeriod() {
+        return captureStatsCacheLogPeriod;
+    }
+
+    @Value("${capture.stats.max.frames:50000}")
+    protected int captureStatsMaxFrames;
+    public int getCaptureStatsMaxFrames() {
+        return captureStatsMaxFrames;
+    }
+
+    @Value("${capture.stats.fcnt.max.gap:1000}")
+    protected int captureStatsFcntMaxGap;
+    public int getCaptureStatsFcntMaxGap() {
+        return captureStatsFcntMaxGap;
+    }
+
+    // -----------------------------------------
+    // Device real time frames (SSE)
+    // -----------------------------------------
+
+    @Value("${capture.live.poll.ms:5000}")
+    protected long captureLivePollMs;
+    public long getCaptureLivePollMs() {
+        return captureLivePollMs;
+    }
+
+    @Value("${capture.live.max.duration.s:1800}")
+    protected int captureLiveMaxDurationS;
+    public int getCaptureLiveMaxDurationS() {
+        return captureLiveMaxDurationS;
+    }
+
+    @Value("${capture.live.max.per.user:3}")
+    protected int captureLiveMaxPerUser;
+    public int getCaptureLiveMaxPerUser() {
+        return captureLiveMaxPerUser;
+    }
+
+    @Value("${capture.live.max.total:500}")
+    protected int captureLiveMaxTotal;
+    public int getCaptureLiveMaxTotal() {
+        return captureLiveMaxTotal;
+    }
+
+    @Value("${capture.live.initial.frames:20}")
+    protected int captureLiveInitialFrames;
+    public int getCaptureLiveInitialFrames() {
+        return captureLiveInitialFrames;
+    }
+
+    @Value("${capture.live.ping.s:25}")
+    protected int captureLivePingS;
+    public int getCaptureLivePingS() {
+        return captureLivePingS;
+    }
+
 }

@@ -63,6 +63,9 @@ public class CaptureTestsService {
     @Autowired
     protected DeviceCache deviceCache;
 
+    @Autowired
+    protected CaptureStatsTestsService captureStatsTestsService;
+
     public static String captureDeviceId = "";
     private CaptureEndpoint ce = null;
 
@@ -534,6 +537,9 @@ public class CaptureTestsService {
             commonTestsService.error("[capture] Error sending test payload to created endpoint {} ", e.getMessage());
             throw new ITParseException("[capture] Error sending test payload to created endpoint: " + e.getMessage());
         }
+
+        // Device statistics and real time frames
+        captureStatsTestsService.runTests();
 
     }
 

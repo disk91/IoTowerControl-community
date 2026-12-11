@@ -21,6 +21,7 @@ package com.disk91.capture.api.security;
 
 import com.disk91.common.api.security.JWTAuthenticationProvider;
 import com.disk91.common.api.security.JWTAuthorizationFilter;
+import jakarta.servlet.DispatcherType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -55,6 +56,8 @@ public class CaptureSecurityProfile {
                 .authorizeHttpRequests((authz) -> authz
                         // Allow all OPTIONS requests
                         .requestMatchers(HttpMethod.OPTIONS).permitAll()
+                        // Async dispatch of an already authorized request (end of the real time streams)
+                        .dispatcherTypeMatchers(DispatcherType.ASYNC).permitAll()
                         // Others
                         .anyRequest().authenticated()
                 );

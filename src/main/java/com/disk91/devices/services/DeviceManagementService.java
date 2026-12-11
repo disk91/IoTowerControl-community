@@ -751,6 +751,34 @@ public class DeviceManagementService {
     }
 
     /**
+     * Load a device the requester can read, for the other modules (statistics, frames...). The rights are the device
+     * read rights (any device role on one of the device groups, decided by the users module, or a readable instance
+     * for a master device). A deleted device stays readable.
+     * @param requester - login or apikey
+     * @param isGodAdmin - requester has ROLE_GOD_ADMIN
+     * @param id - device id
+     * @return the device (cached object, must not be modified)
+     * @throws ITParseException - when the id is invalid
+     * @throws ITRightException - when the requester has no access to the device
+     * @throws ITNotFoundException - when the device does not exist
+     */
+    public Device getReadableDevice(
+            String requester,
+            boolean isGodAdmin,
+            String id
+    ) throws ITParseException, ITRightException, ITNotFoundException {
+        checkDeviceId(id);
+        getRequester(requester);
+        Device d = loadDevice(id);
+        DeviceAccessService.UserDeviceAccess access = deviceAccessService.getUserAccess(requester, isGodAdmin);
+        if ( getReadRoles(access, d, null).isEmpty() ) {
+            log.warn("[devices] User {} attempted to read device {} without access", requester, id);
+            throw new ITRightException("dev-device-forbidden");
+        }
+        return d;
+    }
+
+    /**
      * Get the modification history of a device, the most recent first: who, when and why. The rights are the device
      * read rights (any device role on one of the device groups, decided by the users module, or a readable instance
      * for a master device). The history of a deleted device stays readable.

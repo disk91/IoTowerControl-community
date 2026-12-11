@@ -14,6 +14,8 @@ import org.springframework.data.mongodb.core.mapping.ShardingStrategy;
         @CompoundIndex(name = "capture_rx_ts", def = "{'rxTimestamp': -1}"),
         @CompoundIndex(name = "capture_meta_nwkDev", def = "{'metadata.nwkDeviceId': 'hashed'}"),
         @CompoundIndex(name = "capture_meta_dev", def = "{'metadata.deviceId': 'hashed'}"),
+        // Device statistics and real time frames: frames of a device in a time range
+        @CompoundIndex(name = "capture_meta_dev_rxts", def = "{'metadata.deviceId': 1, 'rxTimestampMs': 1}"),
 })
 @Sharded(shardKey = { "metadata.deviceId", "id" }, shardingStrategy = ShardingStrategy.RANGE)
 public class CapturePivotRaw extends CaptureDataPivot {
