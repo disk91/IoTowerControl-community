@@ -1,6 +1,7 @@
 package com.disk91;
 
 import com.disk91.capture.tests.CaptureTestsService;
+import com.disk91.data.tests.DataTestsService;
 import com.disk91.common.config.CommonConfig;
 import com.disk91.common.tests.CommonTestsService;
 import com.disk91.common.tests.LLMTestsService;
@@ -104,6 +105,9 @@ public class ItcApplication implements CommandLineRunner, ExitCodeGenerator {
     @Autowired
     protected DevicesTestsService devicesTestsService;
 
+    @Autowired
+    protected DataTestsService dataTestsService;
+
     protected void testsExecution() {
         if ( commonConfig.isCommonTestEnabled() ) {
             System.out.println(ANSI_BLUE+"================ Running Tests ========================"+ANSI_RESET);
@@ -115,6 +119,11 @@ public class ItcApplication implements CommandLineRunner, ExitCodeGenerator {
                     devicesTestsService.runTests();
                 } finally {
                     devicesTestsService.cleanTests();
+                }
+                try {
+                    dataTestsService.runTests();
+                } finally {
+                    dataTestsService.cleanTests();
                 }
                 captureTestsService.runTests();
                 integrationTestsService.runTests();
