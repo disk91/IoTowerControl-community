@@ -87,6 +87,12 @@ public class CaptureDeviceLiveService {
     public interface LiveSink {
         void send(String event, String id, Object data) throws IOException;
         void complete();
+
+        /**
+         * Write a comment line ignored by the client: a write is the only way to detect a client gone
+         * @throws IOException - when the client is gone
+         */
+        default void heartbeat() throws IOException {}
     }
 
     /**
@@ -172,6 +178,10 @@ public class CaptureDeviceLiveService {
             @Override
             public void complete() {
                 emitter.complete();
+            }
+            @Override
+            public void heartbeat() throws IOException {
+                emitter.send(SseEmitter.event().comment(""));
             }
         };
         LiveSubscriber s = subscribe(requester, d.getId(), sink, Now.NowUtcMs(), durationMs);
@@ -264,7 +274,8 @@ public class CaptureDeviceLiveService {
 
     /**
      * Read the new frames of the watched devices and send them to the streams. One query per device whatever the
-     * number of streams on it, devices processed in parallel. Close the expired streams, send the keep alive.
+     * number of streams on it, devices processed in parallel. Close the expired streams, send the keep alive, or a
+     * heartbeat comment to detect the streams closed by the client.
      */
     @Scheduled(fixedDelayString = "${capture.live.poll.ms:5000}", initialDelay = 10_000)
     protected void pollLive() {
@@ -339,6 +350,10 @@ public class CaptureDeviceLiveService {
                     if ( nowMs - s.lastSendMs >= pingMs ) {
                         s.sink.send("ping", null, Collections.singletonMap("timeMs", nowMs));
                         s.lastSendMs = nowMs;
+                    } else {
+                        // A closed connection is only detected on a write: without it, a stream closed by the client
+                        // (reload, navigation) stays counted in the limits until the next ping
+                        s.sink.heartbeat();
                     }
                     s.cursorMs = Math.max(s.cursorMs, nowMs - lag);
                 } catch (Exception x) {

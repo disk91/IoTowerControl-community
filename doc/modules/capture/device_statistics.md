@@ -88,8 +88,9 @@ For each frame (ordered by reception time, then frame counter):
     been lost;
   - counter decreased: the counter rolled over through zero or has been reset (join, reboot). The counter size depends
     on the network (12, 16, 32 bits or other) and is not known, so a decrease is the only indication used, even when
-    many frames have been lost. The counters from 0 to the new value are counted as lost (250 then 3: 0, 1, 2 lost;
-    4095 then 0: nothing lost); the frames between the previous value and the unknown maximum can't be counted;
+    many frames have been lost. The frame is the first one of a new counter sequence: the counters before it are not
+    counted as lost (250 then 3: nothing lost; 4095 then 0: nothing lost); the frames between the previous value and
+    the unknown maximum can't be counted either;
   - the first frame of the window has no previous frame: nothing lost before it.
   The losses are counted in the period of the frame that reveals them. The loss rate is not computed:
   `framesTheoretical = framesReceived + framesLost`, rate = `framesLost / framesTheoretical` on the front-end.
@@ -120,7 +121,10 @@ received and lost. Over the window: the same totals and radio values. Radio valu
 - `frame` (`CaptureLiveFrameResponseItf`, the SSE id is the frame id) for each new stored frame: `rxTimestampMs`,
   `nwkTimestamp`, `payloadSize`, `nwkStatus`, `status`, `frameCounter`, `framePort`, number of `stations`, `rssi` and
   `snr` of the station with the highest SNR;
-- `ping` `{ timeMs }` every `capture.live.ping.s` (25 s) without frame, to keep the connection open through proxies.
+- `ping` `{ timeMs }` every `capture.live.ping.s` (25 s) without frame, to keep the connection open through proxies;
+- an empty SSE comment (`:` line, ignored by the client) at each poll without ping: the server only detects a client
+  gone (reload, navigation, aborted fetch) when a write fails, so a closed stream leaves the per user and per instance
+  limits within one or two polls instead of one or two pings.
 
 One scheduled poller (`capture.live.poll.ms`, 5 s) reads the database once per watched device whatever the number of
 streams on it, the devices in parallel (virtual threads). Each poll reads the frames received since the storage delay,

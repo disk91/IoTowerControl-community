@@ -58,13 +58,14 @@ public class CaptureDeviceStatsTests {
         assertEquals(1, DeviceStats.lostBetween(1, 3));
         assertEquals(1000, DeviceStats.lostBetween(0, 1001));
         assertEquals(49_998, DeviceStats.lostBetween(1, 50_000));
-        // Counter going down whatever its size (12 / 16 / 32 bits): roll over or reset, 0..new-1 are lost
+        // Counter going down whatever its size (12 / 16 / 32 bits): roll over or reset, first frame of a new
+        // sequence, the previous counters are not lost
         assertEquals(0, DeviceStats.lostBetween(4095, 0));
-        assertEquals(1, DeviceStats.lostBetween(4094, 1));
-        assertEquals(3, DeviceStats.lostBetween(65_535, 3));
+        assertEquals(0, DeviceStats.lostBetween(4094, 1));
+        assertEquals(0, DeviceStats.lostBetween(65_535, 3));
         assertEquals(0, DeviceStats.lostBetween(4_294_967_295L, 0));
-        assertEquals(3, DeviceStats.lostBetween(250, 3));
-        assertEquals(500, DeviceStats.lostBetween(10_000, 500));
+        assertEquals(0, DeviceStats.lostBetween(250, 3));
+        assertEquals(0, DeviceStats.lostBetween(10_000, 500));
     }
 
     @Test

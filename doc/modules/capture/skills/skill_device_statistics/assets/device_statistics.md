@@ -286,12 +286,12 @@ export const LEVEL_COLOR = { good: 'success', medium: 'warning', bad: 'error' } 
 
 // Frames lost between two consecutive live frames (older, newer), same rules as the backend.
 // The counter size depends on the network (12, 16, 32 bits...): a counter going down is a roll over / reset,
-// the counters 0..newer-1 are lost.
+// the newer frame starts a new sequence, the counters before it are not lost.
 export function frameGap(older: LiveFrame, newer: LiveFrame): { lost: number; reset: boolean } {
   const a = older.frameCounter, b = newer.frameCounter;
   if (a === null || b === null || a < 0 || b < 0 || a === b) return { lost: 0, reset: false };
   if (b > a) return { lost: b - a - 1, reset: false };
-  return { lost: b, reset: true };
+  return { lost: 0, reset: true };
 }
 
 // Network to platform delay in ms, null when the network time is unknown
