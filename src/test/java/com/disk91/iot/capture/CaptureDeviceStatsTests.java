@@ -141,6 +141,32 @@ public class CaptureDeviceStatsTests {
     }
 
     @Test
+    public void testUnknownCounterAndReset() {
+        DeviceStats st = new DeviceStats("d", BUCKET, 6);
+        // Computed when the next bucket opens: the T0 bucket is closed and kept at the next refresh
+        long now = T0 + 10 * MIN;
+        ArrayList<StatsFrame> f = new ArrayList<>();
+        f.add(frame(T0, 350));
+        f.add(frame(T0 + MIN, -1));                     // frame without counter: no loss, sequence kept
+        f.add(frame(T0 + 2 * MIN, 352));                // 351 lost
+        f.add(frame(T0 + 3 * MIN, 0));                  // new session: nothing lost
+        f.add(frame(T0 + 4 * MIN, -1));
+        st.apply(now, st.rebuildFrom(now, 0), f, false);
+        DeviceStats.StatsBucket b = st.getWindowBuckets(now).get(4);
+        assertEquals(T0, b.getStartMs());
+        assertEquals(5, b.getFrames());
+        assertEquals(1, b.getLost());
+        assertEquals(0, b.getLastCounter());            // last known counter, not hidden by the unknown one
+
+        // Next bucket: compared with the last known counter (0 -> 2: 1 lost)
+        long now2 = T0 + 15 * MIN;
+        ArrayList<StatsFrame> f2 = new ArrayList<>();
+        f2.add(frame(T0 + 11 * MIN, 2));
+        st.apply(now2, st.rebuildFrom(now2, 0), f2, false);
+        assertEquals(1, st.getWindowBuckets(now2).getLast().getLost());
+    }
+
+    @Test
     public void testRadioAggregation() {
         DeviceStats st = new DeviceStats("d", BUCKET, 6);
         long now = T0 + 5 * MIN;
@@ -188,6 +214,7 @@ public class CaptureDeviceStatsTests {
         assertEquals(-93.5, f.noiseFloor());
 
         StatsFrame empty = StatsFrame.fromDocument(new Document("rxTimestampMs", T0));
+        assertEquals(-1, empty.frameCounter());         // unknown counter, never 0
         assertEquals(0, empty.stations());
         assertNull(empty.bestRssi());
         assertNull(empty.noiseFloor());

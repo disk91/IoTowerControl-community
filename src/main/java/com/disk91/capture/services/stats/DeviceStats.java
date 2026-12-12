@@ -64,7 +64,8 @@ public class DeviceStats implements CloneableObject<DeviceStats> {
         protected void add(StatsFrame f, long lost) {
             this.frames++;
             this.lost += lost;
-            this.lastCounter = f.frameCounter();
+            // A frame without counter does not hide the counter of the previous frames
+            if ( f.frameCounter() >= 0 ) this.lastCounter = f.frameCounter();
             if ( f.stations() <= 0 || f.bestRssi() == null ) return;
             this.radioFrames++;
             if ( bestRssi == null || f.bestRssi() > bestRssi ) bestRssi = f.bestRssi();
@@ -221,7 +222,8 @@ public class DeviceStats implements CloneableObject<DeviceStats> {
             if ( bs > current ) bs = current;
             StatsBucket b = buckets.computeIfAbsent(bs, StatsBucket::new);
             b.add(f, lostBetween(prev, f.frameCounter()));
-            prev = f.frameCounter();
+            // A frame without counter does not break the sequence: the next frame is compared with the last known one
+            if ( f.frameCounter() >= 0 ) prev = f.frameCounter();
         }
         this.truncated = truncated;
         this.computedAtMs = nowMs;

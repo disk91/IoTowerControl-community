@@ -41,6 +41,11 @@ See (protocols)[protocols.md] documentation for more details on protocols interf
    - Headers: `Authorization` and value `Bearer <your_jwt_token>`
    - Uplink Data Template: default (you can customize it later if needed)
 
+Chirpstack sends all the events to this URL with the event type in the query (`?event=up`, `join`, `status`, `ack`,
+`txack`, `log`, `location`...). Only the uplinks are processed as frames: the other events are rejected (HTTP 204, not
+stored for the device). They have no frame counter and would be seen as a counter reset followed by lost frames. When
+the query has no `event` parameter, an event without reception information (`rxInfo` empty) is not an uplink.
+
 
 ### Communication ID commissioning
 
