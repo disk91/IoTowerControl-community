@@ -91,7 +91,10 @@ For each frame (ordered by reception time, then frame counter):
     many frames have been lost. The frame is the first one of a new counter sequence: the counters before it are not
     counted as lost (250 then 3: nothing lost; 4095 then 0: nothing lost); the frames between the previous value and
     the unknown maximum can't be counted either;
-  - the first frame of the window has no previous frame: nothing lost before it.
+  - the first frame of the window has no previous frame: nothing lost before it;
+  - a frame without counter (unknown, never read as 0) counts no loss and does not break the sequence: the next frame is
+    compared with the last known counter. The Chirpstack non uplink events (join, status, ack, txack...) are not frames
+    and are rejected by the drivers.
   The losses are counted in the period of the frame that reveals them. The loss rate is not computed:
   `framesTheoretical = framesReceived + framesLost`, rate = `framesLost / framesTheoretical` on the front-end.
 

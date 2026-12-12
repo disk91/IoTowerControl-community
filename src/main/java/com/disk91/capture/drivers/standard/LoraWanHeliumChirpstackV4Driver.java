@@ -160,6 +160,23 @@ public class LoraWanHeliumChirpstackV4Driver extends AbstractProtocol {
             );
         }
 
+        // Only the uplinks are frames: the other events (join, status, ack, txack, location...) have no frame
+        // counter, a pivot would be stored with a counter 0 and seen as a counter reset followed by many lost frames.
+        // The HTTP integration gives the event type in the query (?event=up), the events other than the uplinks have
+        // no reception information (rxInfo empty) when this parameter is not set.
+        String event = request.getParameter("event");
+        boolean uplink = ( event != null && !event.isEmpty() )
+                ? event.equalsIgnoreCase("up")
+                : ( payload.getRxInfo() != null && !payload.getRxInfo().isEmpty() );
+        if ( !uplink ) {
+            log.debug("[LoraWanHeliumChirpstackV4Driver] Non uplink event {} skipped", ( event != null && !event.isEmpty() ) ? event : "unknown");
+            p.setStatus(CAP_STATUS_REJECTED);
+            return new CaptureIngestResponse(
+                    p,
+                    new CaptureResponseItf() // just a 204 No Content right now
+            );
+        }
+
         if ( payload.getDeviceInfo() == null || payload.getDeviceInfo().getDevEui() == null ) {
             endpoint.incTotalBadPayloadFormat();
             throw new ITParseException("capture-driver-helium-chirpstackv4-missing-device-info");

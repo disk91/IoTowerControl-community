@@ -49,9 +49,10 @@ public record StatsFrame(
      */
     public static StatsFrame fromDocument(Document d) {
         long rx = asLong(d.get("rxTimestampMs"));
-        long counter = 0;
+        // Unknown counter: -1, never 0 which is a valid counter value
+        long counter = -1;
         Object meta = d.get("metadata");
-        if ( meta instanceof Document m ) counter = asLong(m.get("frameCounterUp"));
+        if ( meta instanceof Document m && m.get("frameCounterUp") instanceof Number n ) counter = n.longValue();
 
         int count = 0;
         Integer bestRssi = null;
