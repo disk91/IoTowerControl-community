@@ -200,8 +200,8 @@ data:{"timeMs":1796904445000}
 - A frame is received when it is stored by the platform, whatever its status.
 - Lost frames come from the frame counter: a counter jumping from 1 to 3 means 1 frame lost. A retransmission (same
   counter) is not a loss. A counter going down means it rolled over through zero or was reset (rejoin, reboot), whatever
-  the counter size of the network (12, 16, 32 bits...): the frames before the new value are counted as lost, the ones
-  between the previous value and the counter maximum can't be known.
+  the counter size of the network (12, 16, 32 bits...): the frame is the first one of a new sequence, the counters
+  before it are not counted as lost, and the ones between the previous value and the counter maximum can't be known.
 - Theoretical frames = received + lost.
 - Noise floor = RSSI - SNR of the station with the best RSSI, averaged per period: an indication of the radio noise
   around the device, theoretical as it mixes the stations.

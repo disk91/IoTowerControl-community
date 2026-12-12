@@ -136,8 +136,9 @@ public class DeviceStats implements CloneableObject<DeviceStats> {
      * roll over through zero or a reset (join, reboot), even when many frames have been lost.
      * - same counter: retransmission, nothing lost
      * - counter going up: the missing counters are lost
-     * - counter going down: roll over / reset, the counters from 0 to the new value are lost (the frames between the
-     *   previous value and the unknown maximum cannot be counted)
+     * - counter going down: roll over / reset, the frame is the first one of a new counter sequence, the counters
+     *   before it are not counted as lost (the frames between the previous value and the unknown maximum cannot be
+     *   counted either)
      * @param prev - counter of the previous frame, negative when unknown
      * @param cur - counter of the frame, negative when unknown
      * @return number of lost frames
@@ -145,7 +146,8 @@ public class DeviceStats implements CloneableObject<DeviceStats> {
     public static long lostBetween(long prev, long cur) {
         if ( prev < 0 || cur < 0 || cur == prev ) return 0;
         if ( cur > prev ) return cur - prev - 1;
-        return cur;
+        // First frame after a roll over / reset: nothing lost before it
+        return 0;
     }
 
     /**
