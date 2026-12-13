@@ -30,6 +30,7 @@ import com.disk91.devices.interfaces.DeviceFamilyAggregation;
  * - COUNT_DISTINCT: count of the distinct values, the daily aggregate can't be computed from the hourly ones
  * - FIRST_LAST: first, last, increase, both boundaries of the period are kept
  * - COUNTER: increase with possible reset, all the values of the period are processed
+ * - COMPACT: values that can't be aggregated kept as changes (periods of the same value), positions as area and track
  */
 public enum DataCollection {
     NONE("data_raw_none"),
@@ -37,7 +38,8 @@ public enum DataCollection {
     COUNT("data_raw_count"),
     COUNT_DISTINCT("data_raw_count_distinct"),
     FIRST_LAST("data_raw_first_last"),
-    COUNTER("data_raw_counter");
+    COUNTER("data_raw_counter"),
+    COMPACT("data_raw_compact");
 
     private final String collectionName;
 
@@ -66,6 +68,7 @@ public enum DataCollection {
             case COUNT_DISTINCT -> COUNT_DISTINCT;
             case FIRST, LAST, INCREASE -> FIRST_LAST;
             case COUNTER -> COUNTER;
+            case COMPACT -> COMPACT;
             default -> NONE;
         };
     }

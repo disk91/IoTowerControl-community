@@ -24,6 +24,8 @@ import com.fasterxml.jackson.annotation.JsonValue;
 
 /**
  * DeviceFamilyAggregation - How a data field is aggregated over a period of time.
+ * NONE keeps the values as received, never aggregated, removed after the retention; COMPACT keeps a compact history
+ * of values that can't be aggregated (value changes, positions as area and track) to remove the detail sooner.
  * Some aggregations only make sense on numeric scalar values, see isNumericOnly().
  * UNKNOWN is used for any value received from the API not matching a known aggregation, always rejected.
  */
@@ -39,6 +41,7 @@ public enum DeviceFamilyAggregation {
     LAST("last", false),                       // Last value over the period
     INCREASE("increase", true),                // Difference between first and last values, ex water meter
     COUNTER("counter", true),                  // Increase with possible counter reset
+    COMPACT("compact", false),                 // Kept as value changes (periods of the same value), positions as area and track
 
     UNKNOWN("unknown", false);
 
@@ -69,10 +72,19 @@ public enum DeviceFamilyAggregation {
 
     /**
      * Return true when this aggregation can be applied on an array field
-     * @return true for NONE, COUNT, FIRST, LAST
+     * @return true for NONE, COUNT, FIRST, LAST, COMPACT
      */
     public boolean isArrayCompatible() {
-        return this == NONE || this == COUNT || this == FIRST || this == LAST;
+        return this == NONE || this == COUNT || this == FIRST || this == LAST || this == COMPACT;
+    }
+
+    /**
+     * Return true when the latitude / longitude fields with this aggregation are processed together as a position
+     * (the unit of the field gives its role)
+     * @return true for COMPACT
+     */
+    public boolean isPositionAware() {
+        return this == COMPACT;
     }
 
     /**

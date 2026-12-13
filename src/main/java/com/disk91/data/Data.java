@@ -28,6 +28,7 @@ import com.disk91.data.config.DataConfig;
 import com.disk91.data.interfaces.DataCollection;
 import com.disk91.data.mdb.entities.DataRawValue;
 import com.disk91.data.services.DataDecodedProcessor;
+import com.mongodb.MongoCommandException;
 import com.mongodb.client.MongoDatabase;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
@@ -51,7 +52,7 @@ public class Data {
     protected Logger log = LoggerFactory.getLogger(this.getClass());
 
     // Version of the shard configuration of the data collections (2: time series, { meta.deviceId, meta.name, time })
-    protected static final long SHARD_VERSION = 2;
+    protected static final long SHARD_VERSION = 3;
 
     // Name of the index of the data collections, also used as shard key
     protected static final String INDEX_DEV_NAME_TIME = "data_dev_name_time";
@@ -174,6 +175,24 @@ public class Data {
      * of a device stay on the same shard over a period. Done once, the version is kept in the parameter
      * data.shard.init, a failure is retried at the next start
      */
+    /**
+     * Shard a collection on { meta.deviceId, meta.name, time }, a collection already sharded is accepted
+     * @param adminDB - admin database
+     * @param name - collection name
+     * @return true when the collection is sharded
+     */
+    protected boolean shardCollection(MongoDatabase adminDB, String name) {
+        try {
+            adminDB.runCommand(new Document("shardCollection", commonConfig.getMongoDatabase() + "." + name).append("key", devNameTimeKey()));
+            return true;
+        } catch (MongoCommandException x) {
+            // AlreadyInitialized: sharded by a previous version
+            if ( x.getErrorCode() == 23 ) return true;
+            log.error("[data] Collection {} can't be sharded: {}", name, x.getErrorCodeName());
+            return false;
+        }
+    }
+
     protected void initShards() {
         Param p = paramRepository.findByParamKey("data.shard.init");
         if ( p == null ) {
@@ -186,11 +205,12 @@ public class Data {
         try {
             log.info("[data] Init shard for Data Module");
             MongoDatabase adminDB = mongoTemplate.getMongoDatabaseFactory().getMongoDatabase("admin");
+            boolean allDone = true;
             for ( DataCollection c : DataCollection.values() ) {
-                adminDB.runCommand(
-                        new Document("shardCollection", commonConfig.getMongoDatabase() + "." + c.getCollectionName())
-                                .append("key", devNameTimeKey()));
+                // One collection at a time: a new collection is sharded even when the others already are
+                allDone &= shardCollection(adminDB, c.getCollectionName());
             }
+            if ( !allDone ) return;
             p.setLongValue(SHARD_VERSION);
             paramRepository.save(p);
             log.info("[data] Mongo shard configuration OK, version is Now {}", SHARD_VERSION);

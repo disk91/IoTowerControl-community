@@ -25,6 +25,8 @@ import com.disk91.common.tools.exceptions.ITParseException;
 import com.disk91.common.tools.exceptions.ITRightException;
 import com.disk91.data.api.interfaces.DataAggregationJobResponseItf;
 import com.disk91.data.api.interfaces.DataAggregationReplayBody;
+import com.disk91.data.api.interfaces.DataAggregationRecalculateResponseItf;
+import com.disk91.data.api.interfaces.DataAggregationRecalculateBody;
 import com.disk91.data.api.interfaces.DataAggregationStatusResponseItf;
 import com.disk91.data.api.interfaces.DataAggregationTypeStatusResponseItf;
 import com.disk91.data.services.DataAggregationStatusService;
@@ -100,7 +102,7 @@ public class ApiDataAggregation {
     @Operation(
             summary = "Get the history of the aggregation jobs",
             description = "Return the aggregation jobs, most recent first, optionally filtered by period (hour, day), " +
-                    "collection (data_raw_calc...), status (running, success, failed, aborted) and start time. The history " +
+                    "collection (data_raw_calc...), status (pending, running, success, failed, aborted) and start time. The history " +
                     "is kept data.aggr.history.days days. Only god admin, API sessions not allowed.",
             responses = {
                     @ApiResponse(responseCode = "200", description = "Aggregation jobs",
@@ -120,7 +122,7 @@ public class ApiDataAggregation {
             HttpServletRequest request,
             @Parameter(description = "Period type: hour or day") @RequestParam(value = "period", required = false) String period,
             @Parameter(description = "Collection name (data_raw_calc...)") @RequestParam(value = "collection", required = false) String collection,
-            @Parameter(description = "Status: running, success, failed, aborted") @RequestParam(value = "status", required = false) String status,
+            @Parameter(description = "Status: pending, running, success, failed, aborted") @RequestParam(value = "status", required = false) String status,
             @Parameter(description = "Jobs started from (ms since epoch)") @RequestParam(value = "from", required = false) Long from,
             @Parameter(description = "Jobs started until (ms since epoch)") @RequestParam(value = "to", required = false) Long to,
             @Parameter(description = "Maximum number of jobs, default 100, max 1000") @RequestParam(value = "limit", required = false) Integer limit
@@ -168,6 +170,55 @@ public class ApiDataAggregation {
         try {
             DataAggregationTypeStatusResponseItf r = dataAggregationStatusService.replay(request.getUserPrincipal().getName(), body, request);
             return new ResponseEntity<>(r, HttpStatus.OK);
+        } catch (ITParseException x) {
+            return new ResponseEntity<>(ActionResult.BADREQUEST(x.getMessage()), HttpStatus.BAD_REQUEST);
+        } catch (ITNotFoundException x) {
+            return new ResponseEntity<>(ActionResult.NOTFOUND(x.getMessage()), HttpStatus.NOT_FOUND);
+        } catch (ITRightException x) {
+            return new ResponseEntity<>(ActionResult.FORBIDDEN(x.getMessage()), HttpStatus.FORBIDDEN);
+        }
+    }
+
+    /**
+     * Recalculate the aggregation of a job type over a range
+     *
+     * The periods already aggregated of the range are queued and aggregated again asynchronously, the position is
+     * not changed. Refused when the non aggregated values of the range are no longer available.
+     */
+    @Operation(
+            summary = "Recalculate the aggregation of a job type over a range",
+            description = "Queue the periods [fromMs, toMs[ (rounded to the period, aggregation time) of a job type (period, " +
+                    "collection) for a recalculation: each period has its previous results removed and is aggregated again " +
+                    "from the non aggregated values, asynchronously, by the instance handling the job type. The position is " +
+                    "not changed, only the periods already aggregated are recalculated (the following ones are done by the " +
+                    "scheduler). Hourly recalculation also recalculates the days already aggregated containing the hours. For " +
+                    "an aggregator using the previous period (counter), the period following the range is recalculated too. " +
+                    "Accepted only when the non aggregated values of the range are still kept (retention) and exist. At most " +
+                    "data.aggr.recalc.max.days days. The waiting jobs are visible in the history (status pending). Audited. " +
+                    "Only god admin, API sessions not allowed.",
+            responses = {
+                    @ApiResponse(responseCode = "202", description = "Recalculation accepted, periods queued",
+                            content = @Content(schema = @Schema(implementation = DataAggregationRecalculateResponseItf.class))),
+                    @ApiResponse(responseCode = "400", description = "Invalid period, collection or range, range too large or not yet aggregated, aggregations disabled or no aggregator",
+                            content = @Content(schema = @Schema(implementation = ActionResult.class))),
+                    @ApiResponse(responseCode = "403", description = "Forbidden", content = @Content(schema = @Schema(implementation = ActionResult.class))),
+                    @ApiResponse(responseCode = "404", description = "Non aggregated values of the range expired or missing", content = @Content(schema = @Schema(implementation = ActionResult.class))),
+            }
+    )
+    @RequestMapping(
+            value = "/recalculate",
+            produces = "application/json",
+            method = RequestMethod.POST
+    )
+    @PreAuthorize("hasRole('ROLE_LOGIN_COMPLETE') and hasRole('ROLE_GOD_ADMIN') and !hasRole('ROLE_LOGIN_API')")
+    // ----------------------------------------------------------------------
+    public ResponseEntity<?> postAggregationRecalculate(
+            HttpServletRequest request,
+            @RequestBody(required = true) DataAggregationRecalculateBody body
+    ) {
+        try {
+            DataAggregationRecalculateResponseItf r = dataAggregationStatusService.recalculate(request.getUserPrincipal().getName(), body, request);
+            return new ResponseEntity<>(r, HttpStatus.ACCEPTED);
         } catch (ITParseException x) {
             return new ResponseEntity<>(ActionResult.BADREQUEST(x.getMessage()), HttpStatus.BAD_REQUEST);
         } catch (ITNotFoundException x) {

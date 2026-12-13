@@ -89,7 +89,7 @@ List<DataStoreValue> day = dataStoreService.getBetween(device, "dewPoint", Devic
 | `device` | device the values belong to; when it was read before the creation of its key, it is read again to decrypt |
 | `name` | field name, same rule as for the storage |
 | `type` | field type, used to convert the decrypted values; `null` returns the decrypted values as strings. The other values keep their stored type |
-| `aggregation` | `null` searches the 6 collections in parallel: a field may change of aggregation, its older values stay in the former collection. Given, only the collection of this aggregation is searched (one query instead of six). The variants taking a `DevFamilyField` search all the collections |
+| `aggregation` | `null` searches the 7 collections in parallel: a field may change of aggregation, its older values stay in the former collection. Given, only the collection of this aggregation is searched (one query instead of seven). The variants taking a `DevFamilyField` search all the collections |
 | `n` | 1 to `data.store.read.max.values` |
 | `fromMs`, `toMs` | period in ms, both included; more than `data.store.read.max.values` values raise `ITOverQuotaException` (`data-store-too-many-values`): read a shorter period |
 

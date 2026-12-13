@@ -50,6 +50,9 @@ public class DataAggregationStatusResponseItf {
     @Schema(description = "Number of jobs running, all the instances", example = "1", requiredMode = Schema.RequiredMode.REQUIRED)
     protected int running;
 
+    @Schema(description = "Number of recalculation jobs waiting, all the job types", example = "0", requiredMode = Schema.RequiredMode.REQUIRED)
+    protected int pending;
+
     @Schema(description = "Jobs running, all the instances", requiredMode = Schema.RequiredMode.REQUIRED)
     protected List<DataAggregationJobResponseItf> runningJobs = new ArrayList<>();
 
@@ -71,6 +74,8 @@ public class DataAggregationStatusResponseItf {
     public void setReadyDelayMs(long readyDelayMs) { this.readyDelayMs = readyDelayMs; }
     public long getMaxLagMs() { return maxLagMs; }
     public void setMaxLagMs(long maxLagMs) { this.maxLagMs = maxLagMs; }
+    public int getPending() { return pending; }
+    public void setPending(int pending) { this.pending = pending; }
     public int getRunning() { return running; }
     public void setRunning(int running) { this.running = running; }
     public List<DataAggregationJobResponseItf> getRunningJobs() { return runningJobs; }

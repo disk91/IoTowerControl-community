@@ -29,6 +29,8 @@ import com.disk91.common.tools.exceptions.ITNotFoundException;
 import com.disk91.common.tools.exceptions.ITParseException;
 import com.disk91.common.tools.exceptions.ITRightException;
 import com.disk91.data.api.interfaces.DataAggregationJobResponseItf;
+import com.disk91.data.api.interfaces.DataAggregationRecalculateBody;
+import com.disk91.data.api.interfaces.DataAggregationRecalculateResponseItf;
 import com.disk91.data.api.interfaces.DataAggregationReplayBody;
 import com.disk91.data.api.interfaces.DataAggregationStatusResponseItf;
 import com.disk91.data.api.interfaces.DataAggregationTypeStatusResponseItf;
@@ -129,7 +131,9 @@ public class DataAggregationTestsService {
 
         @Override
         public long aggregate(DataAggregationContext ctx) throws ITParseException {
-            max.accumulateAndGet(current.incrementAndGet(), Math::max);
+            // Concurrency of the hourly jobs of this collection (its daily job is another job type, it can run with them)
+            boolean hour = ctx.getPeriod() == DataAggregationPeriod.HOUR;
+            if ( hour ) max.accumulateAndGet(current.incrementAndGet(), Math::max);
             globalMax.accumulateAndGet(globalCurrent.incrementAndGet(), Math::max);
             try {
                 Now.sleep(sleepMs);
@@ -139,7 +143,7 @@ public class DataAggregationTestsService {
                 calls.add(ctx.getPeriod().getValue() + ":" + ctx.getFromMs());
                 return 1;
             } finally {
-                current.decrementAndGet();
+                if ( hour ) current.decrementAndGet();
                 globalCurrent.decrementAndGet();
             }
         }
@@ -149,10 +153,36 @@ public class DataAggregationTestsService {
         }
     }
 
+    // Aggregators of the test collections registered before the tests (real aggregators), restored by the cleaning
+    protected final EnumMap<DataCollection, DataAggregator> savedAggregators = new EnumMap<>(DataCollection.class);
+
+    /**
+     * Save the aggregators replaced by the test aggregators
+     */
+    protected void saveAggregators() {
+        savedAggregators.clear();
+        for ( DataCollection c : TEST_COLLECTIONS ) {
+            DataAggregator a = dataAggregationService.getAggregator(c);
+            if ( a != null && !(a instanceof TestAggregator) ) savedAggregators.put(c, a);
+        }
+    }
+
+    /**
+     * Put back the real aggregators once the test aggregators are removed
+     */
+    protected void restoreAggregators() {
+        for ( DataCollection c : TEST_COLLECTIONS ) {
+            if ( dataAggregationService.getAggregator(c) instanceof TestAggregator ) dataAggregationService.unregisterAggregator(c);
+        }
+        for ( DataAggregator a : savedAggregators.values() ) dataAggregationService.registerAggregator(a);
+        savedAggregators.clear();
+    }
+
     /**
      * Remove the test aggregators, positions, history, locks and aggregated values
      */
     public void cleanTests() {
+        restoreAggregators();
         if ( savedRoles != null ) {
             try {
                 User u = userCache.getUser(UsersTestsService.testNormalUserLogin);
@@ -164,7 +194,6 @@ public class DataAggregationTestsService {
             savedRoles = null;
         }
         for ( DataCollection c : TEST_COLLECTIONS ) {
-            dataAggregationService.unregisterAggregator(c);
             for ( DataAggregationPeriod p : DataAggregationPeriod.values() ) {
                 dataAggregationService.resetState(p, c);
                 Param prm = paramRepository.findByParamKey(DataAggregationService.paramKey(p, c));
@@ -173,6 +202,7 @@ public class DataAggregationTestsService {
                         .deleteMany(new Document(DataRawValue.F_META_DEVICE_ID, TEST_DEVICE));
             }
             mongoTemplate.remove(new Query(Criteria.where("collection").is(c)), DataAggregationJob.class);
+            mongoTemplate.getCollection(c.getCollectionName()).deleteMany(new Document(DataRawValue.F_META_DEVICE_ID, TEST_DEVICE));
         }
     }
 
@@ -183,6 +213,7 @@ public class DataAggregationTestsService {
     public void runTests() throws ITParseException {
         commonTestsService.info("[data] Aggregation framework");
         cleanTests();
+        saveAggregators();
         if ( !dataAggregationService.isEnabled() ) {
             commonTestsService.info("[data] Aggregations disabled, framework tests skipped");
             return;
@@ -208,6 +239,8 @@ public class DataAggregationTestsService {
             denied.setCollection("data_raw_calc");
             denied.setFromMs(lastHour);
             expectRight("replay for a non god admin", () -> dataAggregationStatusService.replay(admin, denied, commonTestsService.fakeRequest));
+            expectRight("recalculation for a non god admin", () -> dataAggregationStatusService.recalculate(admin,
+                    recalcBody("hour", "data_raw_calc", lastHour - H, lastHour), commonTestsService.fakeRequest));
             expectRight("status for an API key", () -> dataAggregationStatusService.getStatus("apikey_itc-test"));
             User u = userCache.getUser(admin);
             savedRoles = new ArrayList<>(u.getRoles());
@@ -232,7 +265,7 @@ public class DataAggregationTestsService {
             check(position(DataAggregationPeriod.HOUR, DataCollection.COUNTER) == lastHour, "sequential hourly position caught up");
             check(calc.count(DataAggregationPeriod.DAY) == 1 && calc.calls.contains("day:" + lastDay), "day aggregated once when all its hours are done");
             check(position(DataAggregationPeriod.DAY, DataCollection.CALCULATION) == lastDay, "daily position caught up");
-            check(counter.max.get() == 1, "sequential collection never in parallel");
+            check(counter.max.get() == 1, "hours of the sequential collection never in parallel");
             check(calc.max.get() == Math.min(parallelMax, perCollection), "parallel collection runs " + Math.min(parallelMax, perCollection) + " jobs at once, got " + calc.max.get());
             check(globalMax.get() <= parallelMax, "global parallelism limited to " + parallelMax);
             check(jobs(DataAggregationPeriod.HOUR, DataCollection.CALCULATION, DataAggregationJobStatus.SUCCESS) == 4, "4 successful jobs in the history");
@@ -329,16 +362,65 @@ public class DataAggregationTestsService {
             commonTestsService.success("[data] Aggregation status and history APIs verified");
 
             // ------------------------------------------------------------------
-            // 6. Audit: successes, failure and replays (asynchronous audit storage)
+            // 6. Recalculation of a range: hours then their day, position unchanged, sequential collection extended to
+            //    the next hour, only when the non aggregated values exist
+            runScheduler(now);
+            check(position(DataAggregationPeriod.HOUR, DataCollection.CALCULATION) == lastHour && position(DataAggregationPeriod.DAY, DataCollection.CALCULATION) == lastDay
+                    && position(DataAggregationPeriod.HOUR, DataCollection.COUNTER) == lastHour && position(DataAggregationPeriod.DAY, DataCollection.COUNTER) == lastDay,
+                    "positions on time before the recalculation");
+            rawValue(DataCollection.CALCULATION, lastDay + 2 * H + 10 * 60_000L);
+            rawValue(DataCollection.COUNTER, lastDay + 2 * H + 10 * 60_000L);
+            calc.calls.clear();
+            counter.calls.clear();
+            DataAggregationRecalculateResponseItf rc = dataAggregationStatusService.recalculate(admin, recalcBody("hour", "data_raw_calc", lastDay + 2 * H + 5, lastDay + 4 * H), commonTestsService.fakeRequest);
+            check(rc.getFromMs() == lastDay + 2 * H && rc.getToMs() == lastDay + 4 * H && rc.getPeriods() == 2 && rc.getDays() == 1 && rc.getAlreadyPending() == 0,
+                    "2 hours and their day queued, range aligned");
+            rc = dataAggregationStatusService.recalculate(admin, recalcBody("hour", "data_raw_calc", lastDay + 2 * H, lastDay + 4 * H), commonTestsService.fakeRequest);
+            check(rc.getPeriods() == 0 && rc.getAlreadyPending() == 2, "periods already waiting not queued twice");
+            rc = dataAggregationStatusService.recalculate(admin, recalcBody("hour", "data_raw_counter", lastDay + 2 * H, lastDay + 3 * H), commonTestsService.fakeRequest);
+            check(rc.getToMs() == lastDay + 4 * H && rc.getPeriods() == 2 && rc.getDays() == 1, "sequential collection: the next hour recalculated too");
+            st = dataAggregationStatusService.getStatus(admin);
+            check(type(st, "hour", "data_raw_calc").getPending() == 2 && type(st, "day", "data_raw_calc").getPending() == 1 && st.getPending() == 6,
+                    "waiting recalculations in the status, got " + st.getPending());
+            check(dataAggregationStatusService.getJobs(admin, null, null, "pending", null, null, 100).size() == 6, "waiting recalculations in the history");
+            runScheduler(now);
+            check(calc.calls.contains("hour:" + (lastDay + 2 * H)) && calc.calls.contains("hour:" + (lastDay + 3 * H)) && calc.calls.contains("day:" + lastDay)
+                    && calc.calls.size() == 3, "hours then day recalculated, got " + calc.calls);
+            check(counter.calls.contains("hour:" + (lastDay + 2 * H)) && counter.calls.contains("hour:" + (lastDay + 3 * H)) && counter.calls.contains("day:" + lastDay)
+                    && counter.calls.size() == 3, "sequential hours then day recalculated, got " + counter.calls);
+            check(position(DataAggregationPeriod.HOUR, DataCollection.CALCULATION) == lastHour && position(DataAggregationPeriod.DAY, DataCollection.CALCULATION) == lastDay,
+                    "positions not changed by a recalculation");
+            check(mongoTemplate.count(new Query(Criteria.where("recalc").is(true).and("status").is(DataAggregationJobStatus.SUCCESS)), DataAggregationJob.class) == 6
+                    && dataAggregationStatusService.getJobs(admin, null, null, "pending", null, null, 100).isEmpty(), "recalculations done and traced");
+            check(dataAggregationStatusService.getJobs(admin, "day", "data_raw_calc", "success", null, null, 1).getFirst().isRecalc(), "recalculation flagged in the history");
+            expectParse("recalculation with an invalid range", "data-aggr-recalc-range-invalid", () ->
+                    dataAggregationStatusService.recalculate(admin, recalcBody("hour", "data_raw_calc", lastDay + 4 * H, lastDay + 2 * H), commonTestsService.fakeRequest));
+            expectParse("recalculation too large", "data-aggr-recalc-too-large", () ->
+                    dataAggregationStatusService.recalculate(admin, recalcBody("hour", "data_raw_calc", lastHour - 40 * D, lastHour), commonTestsService.fakeRequest));
+            expectParse("recalculation of periods not aggregated", "data-aggr-recalc-not-aggregated", () ->
+                    dataAggregationStatusService.recalculate(admin, recalcBody("hour", "data_raw_calc", lastHour + H, lastHour + 3 * H), commonTestsService.fakeRequest));
+            expectParse("recalculation without aggregator", "data-aggr-no-aggregator", () ->
+                    dataAggregationStatusService.recalculate(admin, recalcBody("hour", "data_raw_none", lastDay, lastDay + H), commonTestsService.fakeRequest));
+            long y2001 = java.time.Instant.parse("2001-01-01T00:00:00Z").toEpochMilli();
+            try {
+                dataAggregationStatusService.recalculate(admin, recalcBody("hour", "data_raw_counter", y2001, y2001 + D), commonTestsService.fakeRequest);
+                throw new ITParseException("[data] recalculation without values accepted");
+            } catch (ITNotFoundException x) {
+                check("data-aggr-raw-not-found".equals(x.getMessage()), "recalculation without non aggregated values rejected");
+            }
+            commonTestsService.success("[data] Aggregation recalculation of a range verified");
+
+            // ------------------------------------------------------------------
+            // 7. Audit: successes, failure, replays and recalculations (asynchronous audit storage)
             HashSet<String> actions = new HashSet<>();
             long end = Now.NowUtcMs() + 10_000;
-            while ( Now.NowUtcMs() < end && actions.size() < 3 ) {
+            while ( Now.NowUtcMs() < end && actions.size() < 4 ) {
                 for ( Audit au : auditRepository.searchAuditLogs("aggregation_", now - 60_000, 0, PageRequest.of(0, 500)).getContent() ) {
                     actions.add(au.getAction());
                 }
-                if ( actions.size() < 3 ) Now.sleep(200);
+                if ( actions.size() < 4 ) Now.sleep(200);
             }
-            check(actions.containsAll(List.of("aggregation_success", "aggregation_failure", "aggregation_replay")), "audit entries written, got " + actions);
+            check(actions.containsAll(List.of("aggregation_success", "aggregation_failure", "aggregation_replay", "aggregation_recalc")), "audit entries written, got " + actions);
             commonTestsService.success("[data] Aggregation audit entries verified");
         } catch (ITNotFoundException | ITRightException x) {
             throw new ITParseException("[data] aggregation test failed " + x.getMessage());
@@ -391,6 +473,28 @@ public class DataAggregationTestsService {
         }
         commonTestsService.error("[data] Aggregation {} accepted", label);
         throw new ITParseException("[data] " + label + " accepted");
+    }
+
+    protected DataAggregationRecalculateBody recalcBody(String period, String collection, long fromMs, long toMs) {
+        DataAggregationRecalculateBody b = new DataAggregationRecalculateBody();
+        b.setPeriod(period);
+        b.setCollection(collection);
+        b.setFromMs(fromMs);
+        b.setToMs(toMs);
+        return b;
+    }
+
+    /**
+     * Store a non aggregated value of the test device (UTC: real time = aggregation time)
+     */
+    protected void rawValue(DataCollection c, long timeMs) {
+        DataRawValue v = new DataRawValue();
+        v.setDeviceId(TEST_DEVICE);
+        v.setName("v");
+        v.setTimeMs(timeMs);
+        v.setAggregationTimeMs(timeMs);
+        v.setValue(1);
+        mongoTemplate.getCollection(c.getCollectionName()).insertOne(v.toDocument());
     }
 
     protected void check(boolean ok, String label) throws ITParseException {

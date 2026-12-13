@@ -25,6 +25,7 @@ import com.fasterxml.jackson.annotation.JsonValue;
  * Status of an aggregation job
  */
 public enum DataAggregationJobStatus {
+    PENDING("pending"),          // Recalculation requested, waiting for its turn
     RUNNING("running"),          // In progress
     SUCCESS("success"),          // Period aggregated
     FAILED("failed"),            // Aggregation error, the period will be retried
@@ -47,7 +48,7 @@ public enum DataAggregationJobStatus {
 
     /**
      * Get a status from its external representation
-     * @param value - running, success, failed or aborted
+     * @param value - pending, running, success, failed or aborted
      * @return the status, null when unknown
      */
     public static DataAggregationJobStatus fromValue(String value) {

@@ -88,7 +88,10 @@ In general, a device family is read-only for users who are not its creators.
                  "last",        // Aggregation by keeping the last value during a period of time, ex : last GPS position
                  "increase",    // Aggregation by keeping the increase between the first and last values during a period of time, ex : increase of a counter, like water meter, gas meter, electricity meter...
                  "counter",     // Increase with possible reset.
+                 "compact",     // Compact history: only the value changes (periods of the same value) are kept, for values that can't be
+                                // aggregated (states, modes, texts, booleans); latitude / longitude fields are kept as an area and a track
         ) // aggregation of the field, this is an enum indicating how the field should be aggregated, if none, the field will not be aggregated
+          // and its values are removed after the retention; compact keeps a compact history so the detail can be removed sooner
       }
     ],
   
@@ -257,7 +260,9 @@ Error slugs are listed in [i18n.md](./i18n.md), examples in [device-family-test.
 - Requests made with an API key only see the families shared with the API key ACL groups.
 - Hierarchy values and tags are free-form, normalized to lower case (trimmed, spaces collapsed) so the lists stay consistent.
 - Data fields: unique names (`[A-Za-z0-9_-]`), `unit` and `aggregation` default to `none`. `sum`, `avg_min_max`, `min`, `max`,
-  `increase`, `counter` require an `integer` / `double` non-array field; arrays accept `none`, `count`, `first`, `last`.
+  `increase`, `counter` require an `integer` / `double` non-array field; arrays accept `none`, `count`, `first`, `last`, `compact`.
+  `compact` is accepted on every type. A position is compacted as one element when its `latitude` and `longitude` unit
+  fields (and the optional `accuracy_meter` one) are all `compact`.
 - Device characteristic: `isDeviceCharacteristic` needs a non-array `integer` / `double` field (`dev-family-field-char-type`),
   a battery or position unit (`dev-family-field-char-unit`), not encrypted (`dev-family-field-char-crypt`), at most one
   field per characteristic (`dev-family-field-char-dup`), latitude and longitude together (`dev-family-field-char-position`).

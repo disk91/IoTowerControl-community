@@ -56,6 +56,13 @@ received data and can therefore be used to route data storage to the appropriate
 - `counter` A specific category of `increase` where the value can return to 0, or at least decrease before rising again. 
   In this case, we sum all possible increases that occurred over the period. Processing the entire dataset is required to perform this operation.
 
+- `compact` Values that can't be aggregated (states, modes, texts, booleans, arrays) but are worth keeping: only the changes
+  are kept, as periods of the same value (first and last time seen, number of values), with a maximum number of periods
+  per hour / day (beyond it, fixed slots with the dominant value). The latitude / longitude fields in `compact` are kept
+  together as a position: area (center, bounding box, radius), distance, still flag and a simplified track. Movement
+  threshold: max(50 m, 2 × accuracy) when the frame has an `accuracy_meter` value. The detail can then be removed sooner.
+  `none` stays the explicit choice of a value not worth keeping: never aggregated, removed after the retention.
+
 Aggregated data can be stored either in databases or in files, where it is classified by device, which is generally the search key, and then by the type of data being recorded.
 Each file contains one type of data over a given period, and queries can be performed by loading the relevant files.
 The configuration determines the target in the same way it determines retention. Since cleaning the database may be simpler than cleaning files, the file-based approach is preferred when very long-term storage is required, or even storage without cleanup, whereas the database may be preferred when data should be cleaned progressively over time.
@@ -241,6 +248,7 @@ received:
 | `data_raw_count_distinct` | `count_distinct` |
 | `data_raw_first_last` | `first`, `last`, `increase` |
 | `data_raw_counter` | `counter` |
+| `data_raw_compact` | `compact` |
 
 Each value of each field is one measurement (`DataRawValue`): every data point stays individually readable, the values
 of a frame are not grouped together.
@@ -319,7 +327,7 @@ or files).
   (`DataResolution.fromPeriod`): up to `data.query.raw.max.hours` (72h) the non aggregated values (`raw`) are
   returned; above, the aggregated values will be returned (`hour`, then `day` for longer periods) once the
   aggregations exist. For now these resolutions return the fields without values and `available: false`.
-- Raw values: the 6 collections are read in parallel (the collection of a field depends on its aggregation, which may
+- Raw values: the 7 collections are read in parallel (the collection of a field depends on its aggregation, which may
   change over time) with the index `meta.deviceId, meta.name, time`, sorted by time; the encrypted values are decrypted with
   the device key. At most `data.query.max.values` values are returned (the oldest ones): `truncated: true` and HTTP
   `206` above.

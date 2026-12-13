@@ -61,6 +61,9 @@ public class DataAggregationTypeStatusResponseItf {
     @Schema(description = "Number of jobs running, all the instances", example = "1", requiredMode = Schema.RequiredMode.REQUIRED)
     protected int running;
 
+    @Schema(description = "Number of recalculation jobs waiting", example = "0", requiredMode = Schema.RequiredMode.REQUIRED)
+    protected int pending;
+
     @Schema(description = "Status of the last job, null without job in the history", example = "success", requiredMode = Schema.RequiredMode.NOT_REQUIRED)
     protected DataAggregationJobStatus lastStatus;
 
@@ -108,6 +111,8 @@ public class DataAggregationTypeStatusResponseItf {
     public void setLagPeriods(long lagPeriods) { this.lagPeriods = lagPeriods; }
     public boolean isLate() { return late; }
     public void setLate(boolean late) { this.late = late; }
+    public int getPending() { return pending; }
+    public void setPending(int pending) { this.pending = pending; }
     public int getRunning() { return running; }
     public void setRunning(int running) { this.running = running; }
     public DataAggregationJobStatus getLastStatus() { return lastStatus; }

@@ -490,6 +490,36 @@ public class DeviceFamilyValidationTests {
                 field("counter", DeviceFamilyFieldType.INTEGER, DeviceFamilyAggregation.COUNTER)), "test").size());
     }
 
+    @Test
+    public void testCompactAggregation() throws Exception {
+        // Compact is accepted on every type, arrays included, and is kept as is
+        DevFamilyField tags = field("tags", DeviceFamilyFieldType.STRING, DeviceFamilyAggregation.COMPACT);
+        tags.setIsArray(true);
+        DevFamilyField lat = field("latitude", DeviceFamilyFieldType.DOUBLE, DeviceFamilyAggregation.COMPACT);
+        lat.setUnit(DeviceFamilyFieldUnit.LATITUDE);
+        DevFamilyField lon = field("longitude", DeviceFamilyFieldType.DOUBLE, DeviceFamilyAggregation.COMPACT);
+        lon.setUnit(DeviceFamilyFieldUnit.LONGITUDE);
+        DevFamilyField label = field("label", DeviceFamilyFieldType.STRING, DeviceFamilyAggregation.COMPACT);
+        label.setEncrypted(true);
+        ArrayList<DevFamilyField> r = deviceFamilyService.validateDataStruct(List.of(
+                field("state", DeviceFamilyFieldType.STRING, DeviceFamilyAggregation.COMPACT),
+                field("open", DeviceFamilyFieldType.BOOLEAN, DeviceFamilyAggregation.COMPACT),
+                field("mode", DeviceFamilyFieldType.INTEGER, DeviceFamilyAggregation.COMPACT),
+                tags), "test");
+        r.addAll(deviceFamilyService.validateDataStruct(List.of(lat, lon, label), "test"));
+        assertEquals(7, r.size());
+        assertTrue(r.stream().allMatch(f -> f.getAggregation() == DeviceFamilyAggregation.COMPACT));
+        assertEquals(DeviceFamilyFieldUnit.LATITUDE, r.get(4).getUnit());
+
+        // JSON value and properties
+        assertEquals("\"compact\"", mapper.writeValueAsString(DeviceFamilyAggregation.COMPACT));
+        assertEquals(DeviceFamilyAggregation.COMPACT, mapper.readValue("\"compact\"", DeviceFamilyAggregation.class));
+        assertFalse(DeviceFamilyAggregation.COMPACT.isNumericOnly());
+        assertTrue(DeviceFamilyAggregation.COMPACT.isArrayCompatible());
+        assertTrue(DeviceFamilyAggregation.COMPACT.isPositionAware());
+        assertFalse(DeviceFamilyAggregation.NONE.isPositionAware());
+    }
+
     // ==========================================================================
     // Hierarchy, tags, decoder, free text
 
@@ -590,6 +620,11 @@ public class DeviceFamilyValidationTests {
         assertTrue(avg.isNumericOnly());
         assertFalse(avg.isArrayCompatible());
         assertTrue(mapper.writeValueAsString(avg).contains("\"note-detail\":\"dev-aggr-avg-min-max-note\""));
+        DeviceFamilyAggregationResponseItf compact = all.stream().filter(a -> a.getValue().equals("compact")).findFirst().orElseThrow();
+        assertEquals("dev-aggr-compact", compact.getSlug());
+        assertEquals("dev-aggr-compact-note", compact.getNoteDetail());
+        assertFalse(compact.isNumericOnly());
+        assertTrue(compact.isArrayCompatible());
     }
 
     // ==========================================================================

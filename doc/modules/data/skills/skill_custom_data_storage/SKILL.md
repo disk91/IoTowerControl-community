@@ -44,7 +44,7 @@ When storing, the caller only gives the device and the values with their descrip
 4. computes the **aggregation time** from the device timezone;
 5. encrypts the values flagged encrypted with the device key, and creates the key when the device has none;
 6. inserts each value into the time series collection of its **aggregation** (`none`, `calc`, `count`,
-   `count_distinct`, `first_last`, `counter`).
+   `count_distinct`, `first_last`, `counter`, `compact`).
 
 When reading, the service searches the collections, decrypts the encrypted values, converts them into their type and
 sorts them by time.
@@ -97,7 +97,9 @@ DataStorePoint p4 = DataStorePoint.fromField(familyField, value).at(timeMs);
 
 Choosing the aggregation: `AVG_MIN_MAX` for a measure (temperature, level), `SUM` for quantities to add up over a
 period, `COUNT` / `COUNT_DISTINCT` for events, `LAST` / `FIRST` for states, `INCREASE` for an index that only grows,
-`COUNTER` for a counter that may go back to 0, `NONE` for values never aggregated (texts, identifiers).
+`COUNTER` for a counter that may go back to 0, `COMPACT` for values that can't be aggregated but are worth keeping
+(states, modes, texts, positions: only the changes are kept), `NONE` for values not worth keeping (never aggregated,
+removed after the retention).
 
 ### Store
 
@@ -147,7 +149,7 @@ Object v = last.getValue();                // Long, Double, Boolean, String, Lis
 | Parameter | Rule |
 |---|---|
 | type | converts the decrypted values; `null` returns encrypted values as decrypted strings. Clear values keep their stored type: an integer is a `Long`, a double a `Double` |
-| aggregation | `null`: the 6 collections are searched in parallel (a field may have changed of aggregation, its older values stay in the former collection). Given: only its collection, one query instead of six. The `DevFamilyField` variants search all the collections |
+| aggregation | `null`: the 7 collections are searched in parallel (a field may have changed of aggregation, its older values stay in the former collection). Given: only its collection, one query instead of seven. The `DevFamilyField` variants search all the collections |
 | n | 1 to `data.store.read.max.values` (100 000) |
 | fromMs / toMs | both included; above `data.store.read.max.values` values: `ITOverQuotaException`, read shorter periods |
 

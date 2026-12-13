@@ -4,11 +4,22 @@ The framework runs the aggregations of the non aggregated data on a regular sche
 replay and traceability. It does not compute the aggregates itself: each collection has its own aggregation method,
 provided by an **aggregator** (`DataAggregator`). Without aggregator for a collection, nothing runs for it.
 
+### Automatic start
+
+Nothing has to be launched by hand: at start, the aggregators (Spring beans implementing `DataAggregator`, ex:
+`DataCounterAggregator`) are registered, then the scheduler (`@Scheduled`, first pass 1 minute after the start, then
+every `data.aggr.check.ms`) takes the locks, creates the positions of the job types without position and launches the
+periods ready. Only `data.aggr.enabled=false`, a target not available or the functional tests (they drive the
+scheduler themselves) prevent it. Logs at start: `Aggregator DataCounterAggregator registered for data_raw_counter`,
+`Aggregation framework initialized ...`, then on the first pass `Aggregation hour of data_raw_counter handled by this
+instance` and `Aggregation hour of data_raw_counter starts after <date>`.
+
 ### Job types and periods
 
-- A **job type** is a pair (period, collection): `hour` or `day` × the 6 collections of non aggregated data
+- A **job type** is a pair (period, collection): `hour` or `day` × the 7 collections of non aggregated data
   (`data_raw_none`, `data_raw_calc`, `data_raw_count`, `data_raw_count_distinct`, `data_raw_first_last`,
-  `data_raw_counter`), 12 job types.
+  `data_raw_counter`, `data_raw_compact`), 14 job types. `data_raw_none` is never aggregated (explicit choice); the
+  compaction of `data_raw_compact` (aggregator to come) shows `idle` until it exists.
 - A **job** aggregates exactly one period of one collection: one hour for the hourly jobs, one day for the daily jobs.
 - The periods are aligned on the **aggregation time** (local time of the device written as UTC, see
   [Aggregation time and device timezone](README.md#aggregation-time-and-device-timezone)): the local hour 10:00 of all
@@ -21,15 +32,27 @@ The values of a local hour `[H, H+1h[` are received between `H - 14h` (UTC+14) a
 **ready** when it is complete for all the devices:
 
 ```
-hour ready when  now >= H + 1h + data.aggr.timezone.max.behind.hours + data.aggr.ready.margin.minutes
+hour ready when  now >= H + 1h + max(data.aggr.timezone.max.behind.hours + data.aggr.ready.margin.minutes,
+                                     data.aggr.ready.min.age.hours)
 day D ready when the hourly position of the collection is at D + 23h
 ```
 
-With the defaults (12h + 15 min), an hour is aggregated 12h15 after its end in UTC. When all the devices are in
-timezones close to UTC (Europe), `data.aggr.timezone.max.behind.hours` can be reduced (0 for UTC and above): the
-aggregation is then faster, but the values of devices further behind UTC arriving later would not be aggregated
-(replay needed). The **expected position** of a job type is the last period ready: it is the reference to know if the
-aggregation is on time.
+With the defaults, an hour is aggregated **48 hours after its end** (`data.aggr.ready.min.age.hours`): the aggregation
+works on complete data for all the timezones (12h15 would be enough for UTC-12) with a large margin for the late frames
+(network retries, devices storing their frames while offline, asynchronous storage): a counter value received late in
+an hour already aggregated would otherwise be missing from its increase until a replay. The minimum age can be reduced down to the
+timezone delay (12h15) to get the aggregates sooner. When all the devices are in timezones close to UTC (Europe),
+`data.aggr.timezone.max.behind.hours` can also be reduced: the values of devices further behind UTC arriving later
+would then need a replay. The **expected position** of a job type is the last period ready: it is the reference to know
+if the aggregation is on time.
+
+Periods of devices whose offset is not a whole number of hours (Kolkata +5:30, Kathmandu +5:45, St John's -3:30) are
+handled the same way: their local hour 10:00-11:00 is 04:30Z-05:30Z for Kolkata, its values all have an
+`aggregationTime` in `[10:00Z, 11:00Z[` and are aggregated in the hour 10:00 of the aggregation time.
+
+The retention of the non aggregated data (`data.raw.retention.days`) must stay well above this delay (and the counter
+lookback): values removed before their aggregation are lost for it. The non aggregated data are returned by the query
+API up to `data.query.raw.max.hours` (72): with 48 hours, the aggregates of a period exist before it leaves this window.
 
 The aggregator receives the period `[from, to[` (aggregation time) and the real time window of its values
 (`rawFrom = from - 14h`, `rawTo = to + 12h`): the values are searched on the time field (time series buckets) in this
@@ -75,6 +98,34 @@ never creates duplicates, and the aggregators have nothing to check. An hour agg
 aggregated moves the daily position back before this day: the day is aggregated again once its hours are done. A job of
 a period already aggregated successfully is flagged `replay` in the history.
 
+### Recalculation of a range
+
+A replay moves the position back and aggregates again everything up to now. To aggregate again only a range (late
+frames received for some hours, data corrected, aggregation method fixed), request a **recalculation**:
+`POST /data/1.0/aggregation/recalculate` `{ "period": "hour", "collection": "data_raw_counter", "fromMs": ..., "toMs": ... }`.
+
+- The range `[fromMs, toMs[` (aggregation time) is rounded to the periods; at most `data.aggr.recalc.max.days` (31)
+  days. Only the periods already aggregated are recalculated (the end is limited to the position): the following ones
+  are done by the scheduler. A range starting after the position is refused (`data-aggr-recalc-not-aggregated`).
+- **Accepted only when the non aggregated values are available**: refused with `404 data-aggr-raw-expired` when the
+  range (from 14 hours before it, UTC+14 devices) is older than the retention `data.raw.retention.days` (the values
+  are or will be removed by MongoDB), and `404 data-aggr-raw-not-found` when the collection has no value in the range.
+  Without these values the recalculation would remove the aggregates and store nothing.
+- One **waiting job** (`pending`) per period is stored in the history (`recalc: true`, login of the requester), a
+  period already waiting is not queued twice. The jobs are run by the instance holding the lock of the job type
+  (several instances, restart: nothing is lost), oldest period first, with the slots left by the progression (the on
+  time aggregation comes first), within the same parallelism limits. Each job removes the previous results of its
+  period and aggregates it again, like any job (history, metrics, audit).
+- The **position is not changed**. A failed recalculation is `failed` in the history and not retried (request it
+  again); a recalculation interrupted by the stop of the instance is waiting again. A waiting period that is no longer
+  aggregated (position moved back by a replay meanwhile) is closed (`aborted`, `data-aggr-recalc-replayed`): the
+  progression aggregates it.
+- **Hourly** recalculation also queues the days already aggregated containing the hours: a day is recalculated once
+  none of its hours is waiting or running.
+- An aggregator **not parallelizable** uses the result of the previous period (counter: last value): the period
+  following the range is recalculated too, when it is aggregated, so that its start value is the recalculated one.
+- Audited (`aggregation_recalc`) with the requester, range and number of periods.
+
 ### Parallelism
 
 - `data.aggr.parallel.max` (2): jobs running at the same time on an instance, all the job types.
@@ -96,8 +147,9 @@ by the stop of the instance is `aborted` and done again at the next start.
 ### Traceability
 
 **History** (`data_aggr_jobs`, MongoDB, kept `data.aggr.history.days` days): one entry per job, created when it starts
-(`running`), updated when it ends: period, collection, period start / end, status (`running`, `success`, `failed`,
-`aborted`), replay, instance, start, end, duration, values stored, error slug.
+(`running`), updated when it ends: period, collection, period start / end, status (`pending` for a recalculation
+waiting, `running`, `success`, `failed`, `aborted`), replay, recalc, instance, start, end, duration, values stored,
+error slug.
 
 **Prometheus** (tags `period`, `collection`):
 
@@ -115,7 +167,7 @@ alert on `max(data_aggr_lag_seconds) > 3600` or `increase(data_aggr_job_duration
 
 **Audit** (module `data`): `aggregation_success` for each successful job (`data.aggr.audit.success`, true),
 `aggregation_failure` for each failed job, `aggregation_replay` for each replay (parameters table, API with the
-requester, or day replayed after its hours).
+requester, or day replayed after its hours), `aggregation_recalc` for each recalculation request.
 
 ### Supervision APIs
 
@@ -129,6 +181,7 @@ Front-end usage: skill [skills/skill_data_aggregation](skills/skill_data_aggrega
 | GET | `/data/1.0/aggregation/status` | Overall state and detail per job type (`DataAggregationStatusResponseItf`) |
 | GET | `/data/1.0/aggregation/jobs` | History, most recent first, filters `period`, `collection`, `status`, `from`, `to`, `limit` (100, max 1000) |
 | PUT | `/data/1.0/aggregation/replay` | Replay a job type from a period (`DataAggregationReplayBody`) |
+| POST | `/data/1.0/aggregation/recalculate` | Recalculate a range of a job type (`DataAggregationRecalculateBody`), `202` with `DataAggregationRecalculateResponseItf` |
 
 The status is made for a quick display: `ok` (boolean) and `state`, the worst of the job types having an aggregator:
 
@@ -141,7 +194,7 @@ The status is made for a quick display: `ok` (boolean) and `state`, the worst of
 | `disabled` | Aggregations disabled or target not available |
 
 Per job type: `state` (also `waiting`: aggregator registered, no position yet), `positionMs`, `expectedMs`, `lagMs`,
-`lagPeriods` (periods to aggregate), `running`, `lastStatus`, `lastError`, `lastSuccessMs`, `lastFailureMs`,
+`lagPeriods` (periods to aggregate), `running`, `pending` (recalculations waiting), `lastStatus`, `lastError`, `lastSuccessMs`, `lastFailureMs`,
 `successCount` / `failureCount` / `avgDurationMs` over the history, `instanceId` handling it. `runningJobs` lists the
 jobs running on all the instances. The status reads the 12 positions, the locks and one aggregation of the history.
 
@@ -155,6 +208,55 @@ The aggregated values are stored by a `DataAggregationTarget`, selected with `da
   `data.aggr.hour.bucket.span.hours` (168) / `data.aggr.day.bucket.span.hours` (8760).
 - `file`: reserved, not implemented (the aggregations are disabled with an error log when selected). A new target is a
   Spring bean implementing `DataAggregationTarget` (`init`, `deletePeriod`, `store`, `forEach`).
+
+### Counter aggregation (collection `data_raw_counter`)
+
+Family fields with the aggregation `counter`: a counter that only grows (pulses, people, energy index...) but can be
+reset (device restart, battery change, overflow, manual reset) to 0 or to a lower value, then grows again. Aggregator
+`DataCounterAggregator` (`com.disk91.data.aggregators`), not parallelizable (an hour needs the previous one).
+
+**Hourly** (from the non aggregated values):
+
+- The values of the local hour are read (`aggregationTime` in the hour, real time window for the buckets), sorted by
+  device, field and real time: the counters are processed one after the other, only one counter in memory.
+- For each counter, from the oldest value to the newest (`DataCounterAccumulator`): a value higher than or equal to the
+  previous one adds the difference; a lower value is a **reset**, the counter restarted from 0: the value itself is
+  added. The increase is then the sum, per segment between two resets, of its maximum minus its start.
+- The start of the first segment is the last value of the counter **before the hour**: the `last` of its aggregate of
+  the previous hour, otherwise its last non aggregated value within `data.aggr.counter.lookback.hours` (168) before the
+  hour (counter with values every few hours). Without previous value (first data of the counter, or beyond the
+  lookback), the first value of the hour is the start: what the counter counted before its first data is unknown and
+  not counted (otherwise a counter at 12000 when the aggregation starts would count 12000 in one hour).
+- Example: last value of the previous hour 105, values 110, 120, 3, 10: (120 - 105) + (10 - 0) = 25, one reset.
+- A counter without value in the hour has no aggregate for this hour (no 0 stored).
+
+**Daily** (from the 24 hourly aggregates of the local day, all aggregated when the day job runs): sum of the
+increases, counts and resets; `last` is the `last` of the latest hour. The day is never computed as "last value -
+first value of the day": its first hour already starts from the last value of the previous day, so the increase
+between the last value of the previous day and the first value of the day belongs to the day, and a counter that does
+not start at 0 is never subtracted twice nor counted from 0.
+
+**Start of the aggregations**: a counter has values before the first aggregated hour (the raw values are stored as
+soon as the frames arrive, the first hour is aggregated 48 hours later): the start of its first hour is its last raw
+value before it (lookback window), not 0 and not its first value of the hour. Only a counter without any value before
+(new device, new field) starts from its first value.
+
+**Aggregated document** (`data_hour_counter`, `data_day_counter`):
+
+| Field | Content |
+|---|---|
+| `time` | Start of the period (aggregation time: local hour / local day of the device) |
+| `meta` | `{ deviceId, name }` |
+| `increase` | Increase of the counter over the period (long when all the values are integers, double otherwise) |
+| `last` | Value of the counter at the end of the period (start of the next period) |
+| `lastTime` | Real time of the last value |
+| `count` | Number of values aggregated |
+| `resets` | Number of resets detected |
+| `encrypted` | `true` when the field is encrypted: `increase` and `last` are then encrypted with the device key |
+
+An encrypted field (`encrypted` in the family) is decrypted with the device key during the aggregation and its
+results are encrypted again: an aggregate never reveals a value stored encrypted. A device removed (or without key)
+has its encrypted counters skipped with a warning.
 
 ### Writing an aggregator
 
@@ -194,6 +296,9 @@ is called; an `ITParseException` (short slug) marks the job failed.
 | `data.aggr.parallel.per.collection` | 2 | Periods of a parallelizable job type running in parallel |
 | `data.aggr.timezone.max.behind.hours` | 12 | Largest timezone shift behind UTC of the devices |
 | `data.aggr.ready.margin.minutes` | 15 | Margin after the end of a period (late frames, asynchronous storage) |
+| `data.aggr.ready.min.age.hours` | 48 | Minimum age of a period after its end before its aggregation |
+| `data.aggr.counter.lookback.hours` | 168 | Counter: search window of the last value before the hour when the previous hour has none |
+| `data.aggr.recalc.max.days` | 31 | Longest range of a recalculation request |
 | `data.aggr.initial.days.back` | 0 | First start: days aggregated before the last period ready |
 | `data.aggr.late.tolerance.minutes` | 60 | Delay behind the expected position before `late` |
 | `data.aggr.retry.minutes` | 15 | Delay before retrying a failed period |
@@ -205,7 +310,7 @@ is called; an `ITParseException` (short slug) marks the job failed.
 
 ### Not yet implemented
 
-- The aggregators of the collections (aggregation methods).
+- The aggregators of the other collections (calculation, count, count distinct, first / last, none).
 - The on the fly aggregation of the recent non aggregated data and the query API on the aggregated data
   (`DataResolution.HOUR` / `DAY` stay unavailable).
 - The file target.

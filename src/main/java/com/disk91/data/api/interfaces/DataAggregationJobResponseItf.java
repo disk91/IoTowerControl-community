@@ -43,11 +43,14 @@ public class DataAggregationJobResponseItf {
     @Schema(description = "End of the aggregated period, excluded (ms since epoch)", example = "1797069600000", requiredMode = Schema.RequiredMode.REQUIRED)
     protected long periodEndMs;
 
-    @Schema(description = "Status: running, success, failed (retried later), aborted (instance stopped, done again)", example = "success", requiredMode = Schema.RequiredMode.REQUIRED)
+    @Schema(description = "Status: pending (recalculation waiting), running, success, failed (retried later), aborted (instance stopped, done again)", example = "success", requiredMode = Schema.RequiredMode.REQUIRED)
     protected DataAggregationJobStatus status;
 
     @Schema(description = "The period had already been aggregated (replay)", example = "false", requiredMode = Schema.RequiredMode.REQUIRED)
     protected boolean replay;
+
+    @Schema(description = "Recalculation requested with the API (the position is not changed)", example = "false", requiredMode = Schema.RequiredMode.REQUIRED)
+    protected boolean recalc;
 
     @Schema(description = "Instance running the job", example = "itc-1", requiredMode = Schema.RequiredMode.REQUIRED)
     protected String instanceId;
@@ -81,6 +84,7 @@ public class DataAggregationJobResponseItf {
         r.periodEndMs = j.getPeriodEndMs();
         r.status = j.getStatus();
         r.replay = j.isReplay();
+        r.recalc = j.isRecalc();
         r.instanceId = j.getInstanceId();
         r.startedMs = j.getStartedMs();
         r.endedMs = j.getEndedMs();
@@ -92,6 +96,9 @@ public class DataAggregationJobResponseItf {
 
     // ==========================
     // Getters & Setters
+
+    public boolean isRecalc() { return recalc; }
+    public void setRecalc(boolean recalc) { this.recalc = recalc; }
 
     public String getId() { return id; }
     public void setId(String id) { this.id = id; }

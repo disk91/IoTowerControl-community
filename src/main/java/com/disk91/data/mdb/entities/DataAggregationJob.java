@@ -51,6 +51,12 @@ public class DataAggregationJob {
     // The period had already been aggregated (a successful job exists in the history)
     protected boolean replay;
 
+    // Recalculation of an aggregated period requested with the API (pending until run, the position is not changed)
+    protected boolean recalc;
+
+    // Login of the requester of a recalculation
+    protected String requestedBy;
+
     // Instance id (configuration) and unique id of the run of this instance
     protected String instanceId;
     protected String runnerId;
@@ -71,6 +77,10 @@ public class DataAggregationJob {
     // ==========================
     // Getters & Setters
 
+    public boolean isRecalc() { return recalc; }
+    public void setRecalc(boolean recalc) { this.recalc = recalc; }
+    public String getRequestedBy() { return requestedBy; }
+    public void setRequestedBy(String requestedBy) { this.requestedBy = requestedBy; }
     public String getId() { return id; }
     public void setId(String id) { this.id = id; }
     public DataAggregationPeriod getPeriod() { return period; }
