@@ -22,21 +22,15 @@ package com.disk91.data.aggregators;
 import com.disk91.common.tools.exceptions.ITParseException;
 import com.disk91.data.interfaces.*;
 import com.disk91.data.mdb.entities.DataRawValue;
-import com.disk91.data.config.DataConfig;
-import com.disk91.data.services.DataStoreService;
 import com.disk91.devices.mdb.entities.Device;
 import com.mongodb.MongoException;
 import com.mongodb.client.MongoCollection;
 import com.mongodb.client.MongoCursor;
-import com.mongodb.client.model.Filters;
-import com.mongodb.client.model.Projections;
 import com.mongodb.client.model.Sorts;
 import org.bson.Document;
 import org.bson.conversions.Bson;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
@@ -57,7 +51,7 @@ import java.util.*;
  * Not parallelizable: an hour needs the last value of the previous one.
  */
 @Service
-public class DataCounterAggregator implements DataAggregator {
+public class DataCounterAggregator extends DataAbstractAggregator {
 
     private final Logger log = LoggerFactory.getLogger(this.getClass());
 
@@ -66,20 +60,6 @@ public class DataCounterAggregator implements DataAggregator {
     public static final String F_LAST_TIME = "lastTime";
     public static final String F_COUNT = "count";
     public static final String F_RESETS = "resets";
-    public static final String F_ENCRYPTED = "encrypted";
-
-    protected static final int STORE_BATCH = 1000;
-    protected static final int READ_BATCH = 2000;
-    protected static final long H = DataAggregationClock.HOUR_MS;
-
-    @Autowired
-    protected MongoTemplate mongoTemplate;
-
-    @Autowired
-    protected DataStoreService dataStoreService;
-
-    @Autowired
-    protected DataConfig dataConfig;
 
     @Override
     public DataCollection getCollection() {
@@ -133,13 +113,8 @@ public class DataCounterAggregator implements DataAggregator {
                 v -> previous.put(key(v.getDeviceId(), v.getName()), v));
 
         // Local hour of the devices on aggregationTime, real time window for the bucket selection
-        MongoCollection<Document> raw = mongoTemplate.getCollection(DataCollection.COUNTER.getCollectionName());
-        Bson filter = Filters.and(
-                Filters.gte(DataRawValue.F_AGGREGATION_TIME, new Date(ctx.getFromMs())),
-                Filters.lt(DataRawValue.F_AGGREGATION_TIME, new Date(ctx.getToMs())),
-                Filters.gte(DataRawValue.F_TIME, new Date(ctx.getRawFromMs())),
-                Filters.lt(DataRawValue.F_TIME, new Date(ctx.getRawToMs()))
-        );
+        MongoCollection<Document> raw = rawCollection();
+        Bson filter = hourFilter(ctx);
 
         ArrayList<DataAggregatedValue> out = new ArrayList<>();
         long stored = 0;
@@ -209,28 +184,6 @@ public class DataCounterAggregator implements DataAggregator {
         BigDecimal baseline = ( start != null ) ? decimal(st, start, startEncrypted) : null;
         st.acc = new DataCounterAccumulator(baseline);
         return st;
-    }
-
-    /**
-     * Last raw value of a counter before the hour, within the lookback window (index device, name, time)
-     * @param ctx - job context
-     * @param deviceId - device
-     * @param name - field name
-     * @return the value, null when none
-     */
-    protected DataRawValue findLastBefore(DataAggregationContext ctx, String deviceId, String name) {
-        long lookback = Math.max(0, dataConfig.getDataAggrCounterLookbackHours()) * H;
-        if ( lookback == 0 ) return null;
-        Bson f = Filters.and(
-                Filters.eq(DataRawValue.F_META_DEVICE_ID, deviceId),
-                Filters.eq(DataRawValue.F_META_NAME, name),
-                Filters.gte(DataRawValue.F_TIME, new Date(ctx.getRawFromMs() - lookback)),
-                Filters.lt(DataRawValue.F_TIME, new Date(ctx.getFromMs() + DataAggregationClock.MAX_BEHIND_MS)),
-                Filters.lt(DataRawValue.F_AGGREGATION_TIME, new Date(ctx.getFromMs()))
-        );
-        Document d = mongoTemplate.getCollection(DataCollection.COUNTER.getCollectionName())
-                .find(f).projection(rawProjection()).sort(Sorts.descending(DataRawValue.F_TIME)).limit(1).first();
-        return DataRawValue.fromDocument(d);
     }
 
     /**
@@ -355,17 +308,6 @@ public class DataCounterAggregator implements DataAggregator {
     }
 
     /**
-     * Store the pending values when the batch is full (or always when forced)
-     * @return number of values stored
-     */
-    protected int store(DataAggregationContext ctx, ArrayList<DataAggregatedValue> out, boolean force) throws ITParseException {
-        if ( out.isEmpty() || ( !force && out.size() < STORE_BATCH ) ) return 0;
-        int n = ctx.getTarget().store(DataCollection.COUNTER, ctx.getPeriod(), out);
-        out.clear();
-        return n;
-    }
-
-    /**
      * Numeric value of a raw value of a counter, decrypted when needed
      */
     protected BigDecimal valueOf(CounterState st, DataRawValue rv) {
@@ -388,20 +330,4 @@ public class DataCounterAggregator implements DataAggregator {
         return DataCounterAccumulator.toDecimal(dataStoreService.decryptToString(device, stored));
     }
 
-    protected static long asLong(Object o) {
-        return ( o instanceof Number n ) ? n.longValue() : 0;
-    }
-
-    protected static String key(String deviceId, String name) {
-        return deviceId + "\u0000" + name;
-    }
-
-    protected static Bson rawProjection() {
-        return Projections.include(DataRawValue.F_META, DataRawValue.F_TIME, DataRawValue.F_AGGREGATION_TIME,
-                DataRawValue.F_VALUE, DataRawValue.F_ENCRYPTED_VALUE);
-    }
-
-    protected static String label(DataAggregationContext ctx) {
-        return new Date(ctx.getFromMs()).toInstant().toString();
-    }
 }

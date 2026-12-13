@@ -128,6 +128,9 @@ public class DataTestsService {
     @Autowired
     protected DataCounterAggregationTestsService dataCounterAggregationTestsService;
 
+    @Autowired
+    protected DataValueAggregationTestsService dataValueAggregationTestsService;
+
     // Roles of the test user before the tests, restored by the cleaning
     private ArrayList<String> savedRoles = null;
 
@@ -426,5 +429,6 @@ public class DataTestsService {
         }
         dataAggregationTestsService.runTests();
         dataCounterAggregationTestsService.runTests();
+        dataValueAggregationTestsService.runTests();
     }
 }

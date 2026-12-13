@@ -277,7 +277,7 @@ export function recalcRange(type: AggrTypeStatus, fromUtcMs: number, toUtcMs: nu
   let to = Math.ceil(toUtcMs / p) * p;
   if (type.positionMs != null) {
     to = Math.min(to, type.positionMs + p);
-    // Counters (not parallelizable): the period after the range is recalculated too
+    // Sequential job types (counters, first / last): the period after the range is recalculated too
     if (!type.parallelizable && to <= type.positionMs) to += p;
   }
   return { from, to };
