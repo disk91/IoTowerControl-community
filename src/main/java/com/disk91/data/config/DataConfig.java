@@ -167,6 +167,12 @@ public class DataConfig {
         return dataAggrCounterLookbackHours;
     }
 
+    @Value("${data.aggr.distinct.max.values:10000}")
+    protected int dataAggrDistinctMaxValues;
+    public int getDataAggrDistinctMaxValues() {
+        return dataAggrDistinctMaxValues;
+    }
+
     @Value("${data.aggr.recalc.max.days:31}")
     protected int dataAggrRecalcMaxDays;
     public int getDataAggrRecalcMaxDays() {

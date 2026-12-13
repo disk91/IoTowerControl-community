@@ -99,7 +99,7 @@ public class DataCalcAggregator extends DataAbstractAggregator {
     protected long aggregateHour(DataAggregationContext ctx) throws ITParseException {
         HashMap<String, CalcState> states = new HashMap<>();
         HashMap<String, Optional<Device>> keys = new HashMap<>();
-        streamHour(ctx, rv -> {
+        streamRaw(ctx, rv -> {
             CalcState st = states.computeIfAbsent(key(rv.getDeviceId(), rv.getName()), k -> new CalcState(rv.getDeviceId(), rv.getName()));
             if ( st.skip ) return;
             if ( rv.isEncrypted() ) {

@@ -351,7 +351,8 @@ public class DataAggregationTestsService {
             future.setCollection("data_raw_calc");
             future.setFromMs(now);
             expectParse("replay after the position", "data-aggr-replay-not-past", () -> dataAggregationStatusService.replay(admin, future, commonTestsService.fakeRequest));
-            future.setCollection("data_raw_count");
+            // data_raw_none is never aggregated: it never has a position
+            future.setCollection("data_raw_none");
             future.setFromMs(lastHour);
             try {
                 dataAggregationStatusService.replay(admin, future, commonTestsService.fakeRequest);

@@ -114,7 +114,7 @@ public class DataCounterAggregator extends DataAbstractAggregator {
 
         // Local hour of the devices on aggregationTime, real time window for the bucket selection
         MongoCollection<Document> raw = rawCollection();
-        Bson filter = hourFilter(ctx);
+        Bson filter = periodFilter(ctx);
 
         ArrayList<DataAggregatedValue> out = new ArrayList<>();
         long stored = 0;

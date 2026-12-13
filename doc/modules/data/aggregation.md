@@ -260,8 +260,8 @@ has its encrypted counters skipped with a warning.
 
 ### Common processing of the value aggregators
 
-`DataCalcAggregator` and `DataFirstLastAggregator` (`com.disk91.data.aggregators`, base `DataAbstractAggregator`)
-work the same way, one collection at a time:
+`DataCalcAggregator`, `DataFirstLastAggregator`, `DataCountAggregator` and `DataCountDistinctAggregator`
+(`com.disk91.data.aggregators`, base `DataAbstractAggregator`) work the same way, one collection at a time:
 
 - **Hourly**: the raw values of the local hour (`aggregationTime` in the period, `time` in the raw window) are read
   once, in no particular order (no sort), into **one accumulator per device field kept in memory** (about 200 bytes
@@ -324,6 +324,46 @@ Family fields with the aggregation `first`, `last` or `increase`. `DataFirstLast
 | `increase` | Numeric fields only: increase over the period (encrypted for an encrypted field, absent without device key) |
 | `encrypted` | `true` when the field is encrypted: `first` and `last` are the stored encrypted values, `increase` is encrypted |
 
+### Count aggregation (collection `data_raw_count`)
+
+Family fields with the aggregation `count` (button presses, events...). `DataCountAggregator`, **parallelizable**.
+The values are only counted, never decrypted (an encrypted field gives a clear count). Daily: sum of the hourly
+counts.
+
+**Aggregated document** (`data_hour_count`, `data_day_count`):
+
+| Field | Content |
+|---|---|
+| `time`, `meta` | Start of the period (aggregation time), `{ deviceId, name }` |
+| `count` | Number of values of the period |
+| `firstTime`, `lastTime` | Real times of the first and last values |
+
+### Distinct count aggregation (collection `data_raw_count_distinct`)
+
+Family fields with the aggregation `count_distinct` (different badges, devices seen...).
+`DataCountDistinctAggregator`, **parallelizable**.
+
+- The distinct values of a day **can't be computed from the hours** (a value seen in two hours would be counted
+  twice): the hours **and the days** are aggregated from the raw values of their local period (the day job reads the
+  raw values of the 24 hours, still available ~49 hours after the end of the day).
+- The values are compared in their clear form (an encrypted value is decrypted with the device key) and kept in
+  memory as **64 bits hashes** (same memory for any text length, never stored): at most
+  `data.aggr.distinct.max.values` (10000) per device field and period. Beyond it the next distinct values are no
+  longer counted: the result is a lower bound flagged `capped` (warning in the logs).
+- **Raw values no longer complete** (retention, replay of an old day): a device field with less raw values in the day
+  than the sum of its hourly `count` gets the highest of its hourly distinct counts when larger (lower bound) and the
+  hourly count, flagged `partial`. A recalculation of an expired range is refused anyway (`data-aggr-raw-expired`).
+
+**Aggregated document** (`data_hour_count_distinct`, `data_day_count_distinct`):
+
+| Field | Content |
+|---|---|
+| `time`, `meta` | Start of the period (aggregation time), `{ deviceId, name }` |
+| `distinct` | Number of distinct values of the period |
+| `count` | Number of values of the period |
+| `capped` | Present (`true`) when the limit of distinct values was reached: `distinct` is a lower bound |
+| `partial` | Day only, present (`true`) when the raw values of the day were no longer complete: `distinct` is a lower bound |
+
 ### Writing an aggregator
 
 ```java
@@ -366,6 +406,7 @@ is called; an `ITParseException` (short slug) marks the job failed.
 | `data.aggr.ready.margin.minutes` | 15 | Margin after the end of a period (late frames, asynchronous storage) |
 | `data.aggr.ready.min.age.hours` | 48 | Minimum age of a period after its end before its aggregation |
 | `data.aggr.counter.lookback.hours` | 168 | Counter and `increase`: search window of the last value before the hour when the previous hour has none |
+| `data.aggr.distinct.max.values` | 10000 | Count distinct: distinct values kept per device field and period, beyond it a lower bound flagged `capped` |
 | `data.aggr.recalc.max.days` | 31 | Longest range of a recalculation request |
 | `data.aggr.initial.days.back` | 0 | First start: days aggregated before the last period ready |
 | `data.aggr.late.tolerance.minutes` | 60 | Delay behind the expected position before `late` |
@@ -378,7 +419,7 @@ is called; an `ITParseException` (short slug) marks the job failed.
 
 ### Not yet implemented
 
-- The aggregators of the collections count, count distinct and compact (`data_raw_none` is never aggregated).
+- The aggregator of the collection compact (`data_raw_none` is never aggregated).
 - The on the fly aggregation of the recent non aggregated data and the query API on the aggregated data
   (`DataResolution.HOUR` / `DAY` stay unavailable).
 - The file target.
