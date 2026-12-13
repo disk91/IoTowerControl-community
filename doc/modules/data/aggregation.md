@@ -262,7 +262,8 @@ daily aggregates of a device from the files of the archived months and from Mong
 aggregated on the fly, see [Data query](README.md#data-query).
 
 **Retention**: once a day the files of the months older than `data.aggr.file.retention.hour.years` /
-`.day.years` (10 years) are removed with their empty directories and their export records; the temporary files left by
+`.day.years` (10 years, set in `itc/.env` by `ITC_DATA_AGGR_FILE_RETENTION_HOUR_YEARS` /
+`ITC_DATA_AGGR_FILE_RETENTION_DAY_YEARS`) are removed with their empty directories and their export records; the temporary files left by
 a stopped write are removed after one day.
 
 **Metrics**: `data_aggr_file_exports_total` (months exported), `data_aggr_file_reloads_total` (months loaded back),
