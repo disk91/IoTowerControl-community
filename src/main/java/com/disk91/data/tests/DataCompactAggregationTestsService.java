@@ -19,6 +19,9 @@
  */
 package com.disk91.data.tests;
 
+import com.disk91.data.interfaces.DataAggregationClock;
+import com.disk91.data.api.interfaces.DataPointResponseItf;
+import com.disk91.data.services.DataAggregatedQueryService;
 import com.disk91.common.tests.CommonTestsService;
 import com.disk91.common.tools.Now;
 import com.disk91.common.tools.exceptions.ITParseException;
@@ -97,6 +100,9 @@ public class DataCompactAggregationTestsService {
 
     @Autowired
     protected MongoTemplate mongoTemplate;
+
+    @Autowired
+    protected DataAggregatedQueryService dataAggregatedQueryService;
 
     /**
      * Remove the test devices, their raw values and aggregates, and the test family
@@ -232,6 +238,39 @@ public class DataCompactAggregationTestsService {
             Document sd = agg(DataAggregationPeriod.DAY, utc, "state", DAY);
             check(sd != null && sd.getList(DataCompactValues.F_SEGMENTS, Document.class).size() == 3, "daily changes");
             commonTestsService.success("[data] Compact daily aggregation verified");
+
+            // ------------------------------------------------------------------
+            // Query of the compacted values (hourly resolution) and the same values computed on the fly
+            Device ud = devicesRepository.findOneDeviceById(utc.getId());
+            DataAggregatedQueryService.Result q = dataAggregatedQueryService.read(ud, fam, fam.getDataStruct(), DataAggregationPeriod.HOUR, H0, H0 + 2 * H - 1, Now.NowUtcMs());
+            List<DataPointResponseItf> qs = q.points().get("state");
+            check(q.provisionalFromMs() == null && qs.size() == 3 && qs.get(0).getT() == H0 + 5 * M && Long.valueOf(H0 + 15 * M).equals(qs.get(0).getTo())
+                    && "open".equals(qs.get(0).getV()) && Long.valueOf(2).equals(qs.get(0).getN()) && "closed".equals(qs.get(1).getV()), "query: one point per segment (t, to, n)");
+            List<DataPointResponseItf> qm = q.points().get("mode");
+            check(qm.size() == 2 && Long.valueOf(1).equals(qm.get(0).getV()) && Long.valueOf(2).equals(qm.get(1).getV()), "query: encrypted segments decrypted and typed");
+            check(List.of("a", "b").equals(q.points().get("tags").get(0).getV()), "query: array segments");
+            List<DataPointResponseItf> qf = q.points().get("flag");
+            check(qf.size() == 60 && Boolean.TRUE.equals(qf.get(0).getApprox()) && qf.get(0).getT() == H0 + H && Long.valueOf(H0 + H + M).equals(qf.get(0).getTo()),
+                    "query: slots as approximate points of 1 minute");
+            List<DataPointResponseItf> qla = q.points().get("latitude"), qlo = q.points().get("longitude");
+            check(qla.size() == 4 && qlo.size() == 4 && qla.get(0).getT() == qlo.get(0).getT() && Double.valueOf(LON).equals(qlo.get(0).getV())
+                    && Math.abs(((Number) qla.get(3).getV()).doubleValue() - (LAT + 0.00899322)) < 1e-6, "query: latitude / longitude from the tracks");
+            check(q.points().get("accuracy").size() == 2 && Long.valueOf(6).equals(q.points().get("accuracy").get(0).getN()), "query: accuracy field gives the radius95 of each hour");
+            check(Double.valueOf(45.0).equals(q.points().get("home_lat").get(0).getV()) && Double.valueOf(5.0).equals(q.points().get("home_lon").get(0).getV()),
+                    "query: encrypted position decrypted");
+            // Kolkata has a value in the hour before H0: aggregated too, so the stored hours cover all the values
+            aggregate(DataAggregationPeriod.HOUR, H0 - H, false);
+            List<String> all = fam.getDataStruct().stream().map(DevFamilyField::getName).toList();
+            for ( Device dv : List.of(ud, devicesRepository.findOneDeviceById(kol.getId())) ) {
+                for ( DataAggregationPeriod p : DataAggregationPeriod.values() ) {
+                    DataAggregatedQueryService.Result st2 = dataAggregatedQueryService.read(dv, fam, fam.getDataStruct(), p, DAY - DataAggregationClock.DAY_MS, DAY + 2 * DataAggregationClock.DAY_MS, Now.NowUtcMs());
+                    DataAggregatedQueryService.Result lv = dataAggregatedQueryService.readLive(dv, fam, fam.getDataStruct(), p, DAY - DataAggregationClock.DAY_MS, DAY + 2 * DataAggregationClock.DAY_MS);
+                    String diff = DataQueryTestTools.diff(st2, lv, all);
+                    if ( diff != null ) commonTestsService.error("[data] compact {} stored vs on the fly: {}", p.getValue(), diff);
+                    check(DataQueryTestTools.count(st2, all) > 0 && diff == null, "compact " + dv.getTimezone() + " " + p.getValue() + ": stored identical to the on the fly computation");
+                }
+            }
+            commonTestsService.success("[data] Compact values query verified, same values computed on the fly");
 
             // ------------------------------------------------------------------
             // Replay: no duplicate; stop requested

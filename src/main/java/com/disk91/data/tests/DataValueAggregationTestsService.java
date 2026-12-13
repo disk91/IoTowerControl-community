@@ -19,6 +19,10 @@
  */
 package com.disk91.data.tests;
 
+import com.disk91.data.interfaces.DataAggregationClock;
+import com.disk91.common.tools.Now;
+import com.disk91.devices.mdb.entities.sub.DevFamilyField;
+import com.disk91.data.services.DataAggregatedQueryService;
 import com.disk91.common.tests.CommonTestsService;
 import com.disk91.common.tools.exceptions.ITParseException;
 import com.disk91.data.aggregators.DataAbstractAggregator;
@@ -98,6 +102,9 @@ public class DataValueAggregationTestsService {
     @Autowired
     protected MongoTemplate mongoTemplate;
 
+    @Autowired
+    protected DataAggregatedQueryService dataAggregatedQueryService;
+
     /**
      * Remove the test devices, their raw values and their aggregates
      */
@@ -169,7 +176,10 @@ public class DataValueAggregationTestsService {
             Document kd = agg(DataCollection.CALCULATION, DataAggregationPeriod.DAY, kol, DAY);
             check(kd != null && "10".equals(clear(kol, kd, DataCalcAggregator.F_SUM)) && asLong(kd, DataCalcAggregator.F_COUNT) == 3
                     && Boolean.TRUE.equals(kd.get(DataAbstractAggregator.F_ENCRYPTED)), "daily statistics of an encrypted field");
-            commonTestsService.success("[data] Calc daily statistics verified");
+            onTheFly(utc, DataQueryTestTools.field("temp", DeviceFamilyFieldType.DOUBLE, DeviceFamilyAggregation.AVG_MIN_MAX, false));
+            onTheFly(kol, DataQueryTestTools.field("people", DeviceFamilyFieldType.INTEGER, DeviceFamilyAggregation.SUM, false));
+            onTheFly(stj, DataQueryTestTools.field("level", DeviceFamilyFieldType.INTEGER, DeviceFamilyAggregation.MAX, false));
+            commonTestsService.success("[data] Calc daily statistics verified, same values computed on the fly");
 
             // ------------------------------------------------------------------
             // First / last values: UTC index (an hour without value), UTC state stored out of order, UTC array,
@@ -212,7 +222,11 @@ public class DataValueAggregationTestsService {
             Document md = agg(DataCollection.FIRST_LAST, DataAggregationPeriod.DAY, kol, "meter", DAY);
             check(md != null && "10.5".equals(clear(kol, md, DataFirstLastAggregator.F_FIRST)) && "1.75".equals(clear(kol, md, DataFirstLastAggregator.F_INCREASE)),
                     "daily encrypted first value and increase");
-            commonTestsService.success("[data] First / last daily values and increase verified");
+            onTheFly(utc, DataQueryTestTools.field("index", DeviceFamilyFieldType.INTEGER, DeviceFamilyAggregation.INCREASE, false),
+                    DataQueryTestTools.field("state", DeviceFamilyFieldType.STRING, DeviceFamilyAggregation.LAST, false),
+                    DataQueryTestTools.field("tags", DeviceFamilyFieldType.STRING, DeviceFamilyAggregation.LAST, true));
+            onTheFly(kol, DataQueryTestTools.field("meter", DeviceFamilyFieldType.DOUBLE, DeviceFamilyAggregation.INCREASE, false));
+            commonTestsService.success("[data] First / last daily values and increase verified, same values computed on the fly");
 
             // ------------------------------------------------------------------
             // Counts: UTC presses (one in the previous local hour), Kolkata encrypted events (counted, never decrypted)
@@ -230,7 +244,9 @@ public class DataValueAggregationTestsService {
             Document pd = agg(DataCollection.COUNT, DataAggregationPeriod.DAY, utc, DAY);
             check(pd != null && Long.valueOf(5).equals(pd.get(DataCountAggregator.F_COUNT)) && pd.getDate(DataCountAggregator.F_FIRST_TIME).getTime() == H0 - 5 * M,
                     "daily sum of the hourly counts (5)");
-            commonTestsService.success("[data] Count hourly and daily aggregation verified");
+            onTheFly(utc, DataQueryTestTools.field("press", DeviceFamilyFieldType.BOOLEAN, DeviceFamilyAggregation.COUNT, false));
+            onTheFly(kol, DataQueryTestTools.field("event", DeviceFamilyFieldType.STRING, DeviceFamilyAggregation.COUNT, false));
+            commonTestsService.success("[data] Count hourly and daily aggregation verified, same values computed on the fly");
 
             // ------------------------------------------------------------------
             // Distinct counts: UTC badges over two hours (A, B, A then A, C), Kolkata encrypted badges (X, X, Y)
@@ -248,6 +264,8 @@ public class DataValueAggregationTestsService {
             Document bd = agg(DataCollection.COUNT_DISTINCT, DataAggregationPeriod.DAY, utc, DAY);
             check(bd != null && Long.valueOf(3).equals(bd.get(DataCountDistinctAggregator.F_DISTINCT)) && Long.valueOf(5).equals(bd.get(DataCountDistinctAggregator.F_COUNT))
                     && !bd.containsKey(DataCountDistinctAggregator.F_PARTIAL), "daily distinct count from the raw values (3, not 2 + 2)");
+            onTheFly(utc, DataQueryTestTools.field("badge", DeviceFamilyFieldType.STRING, DeviceFamilyAggregation.COUNT_DISTINCT, false));
+            onTheFly(kol, DataQueryTestTools.field("badge", DeviceFamilyFieldType.STRING, DeviceFamilyAggregation.COUNT_DISTINCT, false));
             // Raw values of the second hour removed (retention): the day keeps a lower bound, flagged partial
             mongoTemplate.getCollection(DataCollection.COUNT_DISTINCT.getCollectionName()).deleteMany(new Document(DataRawValue.F_META_DEVICE_ID, utc.getId())
                     .append(DataRawValue.F_AGGREGATION_TIME, new Document("$gte", new Date(H0 + H))));
@@ -286,6 +304,25 @@ public class DataValueAggregationTestsService {
         if ( ok ) return;
         commonTestsService.error("[data] Value aggregation test failed: {}", label);
         throw new ITParseException("[data] value aggregation test failed: " + label);
+    }
+
+    /**
+     * The query reads the stored aggregates (2001: aggregated, before the live window) and computes the same values on
+     * the fly from the non aggregated values: both must be identical, hours and days
+     */
+    protected void onTheFly(Device dev, DevFamilyField... fields) throws ITParseException {
+        Device d = devicesRepository.findOneDeviceById(dev.getId());
+        List<DevFamilyField> fl = List.of(fields);
+        List<String> names = fl.stream().map(DevFamilyField::getName).toList();
+        for ( DataAggregationPeriod p : DataAggregationPeriod.values() ) {
+            long from = DAY - DataAggregationClock.DAY_MS, to = DAY + 2 * DataAggregationClock.DAY_MS;
+            DataAggregatedQueryService.Result stored = dataAggregatedQueryService.read(d, null, fl, p, from, to, Now.NowUtcMs());
+            DataAggregatedQueryService.Result live = dataAggregatedQueryService.readLive(d, null, fl, p, from, to);
+            String diff = DataQueryTestTools.diff(stored, live, names);
+            if ( diff != null ) commonTestsService.error("[data] {} {} stored vs on the fly: {}", names, p.getValue(), diff);
+            check(DataQueryTestTools.count(stored, names) > 0 && diff == null && stored.provisionalFromMs() == null && live.provisionalFromMs() != null,
+                    names + " " + p.getValue() + ": query of the stored aggregates identical to the on the fly computation");
+        }
     }
 
     protected Device device(String timezone) {

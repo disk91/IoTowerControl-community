@@ -257,6 +257,10 @@ runs as usual and the month is exported again once complete. The aggregations ne
 stale. A reload is done again from the start after a failure (the month is first removed from MongoDB). Cost: the
 devices having a file for the month are found by walking the directories (rare operation).
 
+**Query**: the data query API (`GET /data/1.0/device/{id}/values`, `DataAggregatedQueryService`) reads the hourly /
+daily aggregates of a device from the files of the archived months and from MongoDB, and computes the periods not yet
+aggregated on the fly, see [Data query](README.md#data-query).
+
 **Retention**: once a day the files of the months older than `data.aggr.file.retention.hour.years` /
 `.day.years` (10 years) are removed with their empty directories and their export records; the temporary files left by
 a stopped write are removed after one day.
@@ -543,8 +547,6 @@ is called; an `ITParseException` (short slug) marks the job failed.
 
 ### Not yet implemented
 
-- The on the fly aggregation of the recent non aggregated data and the query API on the aggregated data
-  (`DataResolution.HOUR` / `DAY` stay unavailable).
 - The call of `DataStoreService.delete(deviceId)` (all the data of a device: raw, aggregated, files) when a device is
   deleted: no device deletion event yet.
 - S3 storage of the files.

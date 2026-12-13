@@ -4,7 +4,7 @@ description: A skill to supervise the data aggregations as ROLE_GOD_ADMIN - a co
 license: GPL-3.0
 metadata:
   author: "disk91"
-  version: "1.4.0"
+  version: "1.5.0"
 ---
 
 # Data aggregation supervision (god admin)
@@ -301,7 +301,7 @@ recalculated too (25 periods, `toMs` one hour later), and the day containing the
 | Method | Path | Usage | Skill |
 |---|---|---|---|
 | GET | `/users/1.0/profile/basic` | Roles of the connected user (`ROLE_GOD_ADMIN` to show the indicator) | `skill_user_login` |
-| GET | `/data/1.0/device/{id}/values` | Values of a device; `resolution: hour / day` returns `available: false` until the aggregated values can be queried | `skill_device_data` |
+| GET | `/data/1.0/device/{id}/values` | Values of a device: raw, hourly or daily aggregates (stored, archived in files, or computed on the fly for the periods not yet aggregated) | `skill_device_data` |
 | GET | `/audit/1.0/logs/search` | Audit entries `aggregation_success`, `aggregation_failure`, `aggregation_replay`, `aggregation_recalc` (module `data`), search `aggregation_` | `skill_audit_list` |
 
 The Prometheus metrics (`data_aggr_*`, see `doc/modules/data/aggregation.md`) are for the monitoring stack

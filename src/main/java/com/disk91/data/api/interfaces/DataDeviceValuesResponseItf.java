@@ -52,15 +52,16 @@ public class DataDeviceValuesResponseItf {
     protected long toMs;
 
     @Schema(
-            description = "Resolution chosen from the length of the period: raw (non aggregated data, up to 72h by " +
-                    "default), hour or day (aggregated data, not yet available: no value is returned)",
+            description = "Resolution chosen from the length of the period (or requested): raw (non aggregated data, " +
+                    "up to 72h by default), hour (hourly aggregates, up to 31 days by default), day (daily aggregates)",
             example = "raw",
             requiredMode = Schema.RequiredMode.REQUIRED
     )
     protected DataResolution resolution;
 
     @Schema(
-            description = "False when the resolution is not yet available, the values are then empty",
+            description = "True when the resolution is available (always true, kept for compatibility); see the " +
+                    "available flag of each field",
             example = "true",
             requiredMode = Schema.RequiredMode.REQUIRED
     )
@@ -73,6 +74,31 @@ public class DataDeviceValuesResponseItf {
             requiredMode = Schema.RequiredMode.REQUIRED
     )
     protected boolean truncated;
+
+    @Schema(
+            description = "Timezone of the device (IANA): the hours and days of the aggregated resolutions are local " +
+                    "hours / days of this timezone",
+            example = "Europe/Paris",
+            requiredMode = Schema.RequiredMode.REQUIRED
+    )
+    protected String timezone;
+
+    @Schema(
+            description = "Aggregated resolutions: real UTC time from which the values are computed on the fly from the " +
+                    "received values (periods not yet aggregated, the last 48 hours by default): they may still change " +
+                    "with late frames. Null when all the values come from the aggregates",
+            example = "1796730000000",
+            requiredMode = Schema.RequiredMode.NOT_REQUIRED
+    )
+    protected Long provisionalFromMs;
+
+    @Schema(
+            description = "Aggregated resolutions: true when periods of the request have no aggregate yet and are too " +
+                    "old to be computed on the fly (aggregation late): values are missing until the aggregation catches up",
+            example = "false",
+            requiredMode = Schema.RequiredMode.REQUIRED
+    )
+    protected boolean partial;
 
     @Schema(
             description = "True when the values are grouped by timestamp in rows",
@@ -173,4 +199,28 @@ public class DataDeviceValuesResponseItf {
     public void setRows(List<DataRowResponseItf> rows) {
         this.rows = rows;
     }
+    public String getTimezone() {
+        return timezone;
+    }
+
+    public void setTimezone(String timezone) {
+        this.timezone = timezone;
+    }
+
+    public Long getProvisionalFromMs() {
+        return provisionalFromMs;
+    }
+
+    public void setProvisionalFromMs(Long provisionalFromMs) {
+        this.provisionalFromMs = provisionalFromMs;
+    }
+
+    public boolean isPartial() {
+        return partial;
+    }
+
+    public void setPartial(boolean partial) {
+        this.partial = partial;
+    }
+
 }
