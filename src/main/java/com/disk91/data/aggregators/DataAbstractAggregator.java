@@ -83,12 +83,12 @@ public abstract class DataAbstractAggregator implements DataAggregator {
     // Raw values
 
     /**
-     * Raw values of the local hour of the job: aggregation time in the period, real time in the raw window (selection
-     * of the time series buckets)
+     * Raw values of the local period of the job (hour or day): aggregation time in the period, real time in the raw
+     * window (selection of the time series buckets)
      * @param ctx - job context
      * @return the filter
      */
-    protected Bson hourFilter(DataAggregationContext ctx) {
+    protected Bson periodFilter(DataAggregationContext ctx) {
         return Filters.and(
                 Filters.gte(DataRawValue.F_AGGREGATION_TIME, new Date(ctx.getFromMs())),
                 Filters.lt(DataRawValue.F_AGGREGATION_TIME, new Date(ctx.getToMs())),
@@ -102,14 +102,14 @@ public abstract class DataAbstractAggregator implements DataAggregator {
     }
 
     /**
-     * Stream the raw values of the local hour of the job, in no particular order
+     * Stream the raw values of the local period of the job (hour or day), in no particular order
      * @param ctx - job context
      * @param consumer - called for each valid raw value
      * @throws ITParseException - read failure (data-aggr-source-read-failed), stop requested (data-aggr-job-interrupted)
      */
-    protected void streamHour(DataAggregationContext ctx, RawConsumer consumer) throws ITParseException {
+    protected void streamRaw(DataAggregationContext ctx, RawConsumer consumer) throws ITParseException {
         long n = 0;
-        try ( MongoCursor<Document> c = rawCollection().find(hourFilter(ctx))
+        try ( MongoCursor<Document> c = rawCollection().find(periodFilter(ctx))
                 .projection(rawProjection())
                 .batchSize(READ_BATCH)
                 .iterator() ) {

@@ -21,6 +21,7 @@ package com.disk91.iot.data;
 
 import com.disk91.data.aggregators.DataCalcAccumulator;
 import com.disk91.data.aggregators.DataCounterAccumulator;
+import com.disk91.data.aggregators.DataDistinctAccumulator;
 import com.disk91.data.aggregators.DataFirstLastAccumulator;
 import org.junit.jupiter.api.Test;
 
@@ -79,6 +80,29 @@ public class DataValueAccumulatorTests {
         assertEquals(0, all.getAvg().compareTo(day.getAvg()));
         assertEquals(all.isIntegral(), day.isIntegral());
         assertFalse(day.isIntegral());
+    }
+
+    @Test
+    public void testDistinct() {
+        DataDistinctAccumulator a = new DataDistinctAccumulator(100);
+        for ( String v : new String[]{ "A", "B", "A", "a", "B", null } ) a.add(v);
+        assertEquals(3, a.getDistinct());
+        assertEquals(5, a.getCount());
+        assertFalse(a.isCapped());
+        assertEquals(DataDistinctAccumulator.hash("badge-42"), DataDistinctAccumulator.hash("badge-42"));
+        assertNotEquals(DataDistinctAccumulator.hash("badge-42"), DataDistinctAccumulator.hash("badge-43"));
+
+        // Over the limit: known values still recognized, new ones not counted, flagged capped
+        DataDistinctAccumulator c = new DataDistinctAccumulator(2);
+        for ( String v : new String[]{ "1", "2", "3", "1", "4" } ) c.add(v);
+        assertEquals(2, c.getDistinct());
+        assertEquals(5, c.getCount());
+        assertTrue(c.isCapped());
+
+        // No collision on 200 000 different values
+        DataDistinctAccumulator big = new DataDistinctAccumulator(1_000_000);
+        for ( int i = 0 ; i < 200_000 ; i++ ) big.add("device-" + i);
+        assertEquals(200_000, big.getDistinct());
     }
 
     @Test

@@ -113,7 +113,7 @@ public class DataFirstLastAggregator extends DataAbstractAggregator {
                 v -> previous.put(key(v.getDeviceId(), v.getName()), v));
 
         HashMap<String, FirstLastState> states = new HashMap<>();
-        streamHour(ctx, rv -> {
+        streamRaw(ctx, rv -> {
             FirstLastState st = states.computeIfAbsent(key(rv.getDeviceId(), rv.getName()), k -> new FirstLastState(rv.getDeviceId(), rv.getName()));
             st.encrypted |= rv.isEncrypted();
             st.acc.add(rv.getTimeMs(), rv.getValue());

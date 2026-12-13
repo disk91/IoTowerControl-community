@@ -23,6 +23,8 @@ import com.disk91.common.tests.CommonTestsService;
 import com.disk91.common.tools.exceptions.ITParseException;
 import com.disk91.data.aggregators.DataAbstractAggregator;
 import com.disk91.data.aggregators.DataCalcAggregator;
+import com.disk91.data.aggregators.DataCountAggregator;
+import com.disk91.data.aggregators.DataCountDistinctAggregator;
 import com.disk91.data.aggregators.DataFirstLastAggregator;
 import com.disk91.data.interfaces.*;
 import com.disk91.data.mdb.entities.DataRawValue;
@@ -46,7 +48,8 @@ import java.util.*;
 
 /**
  * Functional tests of the value aggregations on stored values: statistics (count, sum, min, max, avg) of the
- * data_raw_calc collection and first / last / increase of the data_raw_first_last collection, hourly and daily, devices
+ * data_raw_calc collection, first / last / increase of the data_raw_first_last collection, counts of data_raw_count
+ * and distinct counts of data_raw_count_distinct (day from the raw values, partial day), hourly and daily, devices
  * in shifted timezones (+5:30, -3:30), encrypted fields, texts and arrays, replay and stop. The values are stored in
  * 2001 to never mix with real data.
  */
@@ -54,6 +57,8 @@ import java.util.*;
 public class DataValueAggregationTestsService {
 
     protected static final String TEST_DEVICE_NAME = "Test Device for Value Aggregation";
+    protected static final List<DataCollection> TESTED = List.of(DataCollection.CALCULATION, DataCollection.FIRST_LAST,
+            DataCollection.COUNT, DataCollection.COUNT_DISTINCT);
     protected static final long H = DataAggregationClock.HOUR_MS;
     protected static final long M = 60_000L;
     // Local hour 10:00 of 2001-03-10 (aggregation time)
@@ -68,6 +73,12 @@ public class DataValueAggregationTestsService {
 
     @Autowired
     protected DataFirstLastAggregator dataFirstLastAggregator;
+
+    @Autowired
+    protected DataCountAggregator dataCountAggregator;
+
+    @Autowired
+    protected DataCountDistinctAggregator dataCountDistinctAggregator;
 
     @Autowired
     protected DataAggregationService dataAggregationService;
@@ -94,7 +105,7 @@ public class DataValueAggregationTestsService {
         for ( Device d : devicesRepository.findAll() ) {
             if ( !TEST_DEVICE_NAME.equals(d.getName()) ) continue;
             Document f = new Document(DataRawValue.F_META_DEVICE_ID, d.getId());
-            for ( DataCollection c : List.of(DataCollection.CALCULATION, DataCollection.FIRST_LAST) ) {
+            for ( DataCollection c : TESTED ) {
                 mongoTemplate.getCollection(c.getCollectionName()).deleteMany(f);
                 for ( DataAggregationPeriod p : DataAggregationPeriod.values() ) {
                     mongoTemplate.getCollection(DataAggregationMongoTarget.getCollectionName(c, p)).deleteMany(f);
@@ -109,12 +120,15 @@ public class DataValueAggregationTestsService {
      * @throws ITParseException - on the first failure
      */
     public void runTests() throws ITParseException {
-        commonTestsService.info("[data] Value aggregations (calc, first / last)");
+        commonTestsService.info("[data] Value aggregations (calc, first / last, count, count distinct)");
         cleanTests();
         try {
             check(dataAggregationService.getAggregator(DataCollection.CALCULATION) instanceof DataCalcAggregator, "calc aggregator registered");
             check(dataAggregationService.getAggregator(DataCollection.FIRST_LAST) instanceof DataFirstLastAggregator, "first / last aggregator registered");
-            check(dataCalcAggregator.isParallelizable() && !dataFirstLastAggregator.isParallelizable(), "calc parallelizable, first / last sequential");
+            check(dataAggregationService.getAggregator(DataCollection.COUNT) instanceof DataCountAggregator, "count aggregator registered");
+            check(dataAggregationService.getAggregator(DataCollection.COUNT_DISTINCT) instanceof DataCountDistinctAggregator, "count distinct aggregator registered");
+            check(dataCalcAggregator.isParallelizable() && !dataFirstLastAggregator.isParallelizable() && dataCountAggregator.isParallelizable()
+                    && dataCountDistinctAggregator.isParallelizable(), "calc and counts parallelizable, first / last sequential");
 
             Device utc = device("UTC");
             Device kol = device("Asia/Kolkata");
@@ -201,6 +215,49 @@ public class DataValueAggregationTestsService {
             commonTestsService.success("[data] First / last daily values and increase verified");
 
             // ------------------------------------------------------------------
+            // Counts: UTC presses (one in the previous local hour), Kolkata encrypted events (counted, never decrypted)
+            store(utc, "press", DeviceFamilyFieldType.BOOLEAN, DeviceFamilyAggregation.COUNT, false, false,
+                    new long[]{ H0 - 5 * M, H0 + 50 * M, H0 + 5 * M, H0 + 10 * M, H0 + H + 5 * M }, true, true, false, true, true);
+            store(kol, "event", DeviceFamilyFieldType.STRING, DeviceFamilyAggregation.COUNT, true, false,
+                    new long[]{ H0 + M, H0 + 2 * M }, "door", "door");
+            for ( long h = H0 - H ; h <= H0 + H ; h += H ) aggregate(DataCollection.COUNT, DataAggregationPeriod.HOUR, h, false);
+            Document p0 = agg(DataCollection.COUNT, DataAggregationPeriod.HOUR, utc, H0);
+            check(p0 != null && Long.valueOf(3).equals(p0.get(DataCountAggregator.F_COUNT)) && p0.getDate(DataCountAggregator.F_FIRST_TIME).getTime() == H0 + 5 * M
+                    && p0.getDate(DataCountAggregator.F_LAST_TIME).getTime() == H0 + 50 * M, "hourly count with first and last times");
+            Document e0 = agg(DataCollection.COUNT, DataAggregationPeriod.HOUR, kol, H0);
+            check(e0 != null && Long.valueOf(2).equals(e0.get(DataCountAggregator.F_COUNT)) && !e0.containsKey(DataAbstractAggregator.F_ENCRYPTED), "Kolkata (+5:30) encrypted values counted");
+            aggregate(DataCollection.COUNT, DataAggregationPeriod.DAY, DAY, false);
+            Document pd = agg(DataCollection.COUNT, DataAggregationPeriod.DAY, utc, DAY);
+            check(pd != null && Long.valueOf(5).equals(pd.get(DataCountAggregator.F_COUNT)) && pd.getDate(DataCountAggregator.F_FIRST_TIME).getTime() == H0 - 5 * M,
+                    "daily sum of the hourly counts (5)");
+            commonTestsService.success("[data] Count hourly and daily aggregation verified");
+
+            // ------------------------------------------------------------------
+            // Distinct counts: UTC badges over two hours (A, B, A then A, C), Kolkata encrypted badges (X, X, Y)
+            store(utc, "badge", DeviceFamilyFieldType.STRING, DeviceFamilyAggregation.COUNT_DISTINCT, false, false,
+                    new long[]{ H0 + 5 * M, H0 + 15 * M, H0 + 25 * M, H0 + H + 5 * M, H0 + H + 15 * M }, "A", "B", "A", "A", "C");
+            store(kol, "badge", DeviceFamilyFieldType.STRING, DeviceFamilyAggregation.COUNT_DISTINCT, true, false,
+                    new long[]{ H0 + 5 * M, H0 + 15 * M, H0 + 25 * M }, "X", "X", "Y");
+            for ( long h = H0 ; h <= H0 + H ; h += H ) aggregate(DataCollection.COUNT_DISTINCT, DataAggregationPeriod.HOUR, h, false);
+            Document b0 = agg(DataCollection.COUNT_DISTINCT, DataAggregationPeriod.HOUR, utc, H0);
+            check(b0 != null && Long.valueOf(2).equals(b0.get(DataCountDistinctAggregator.F_DISTINCT)) && Long.valueOf(3).equals(b0.get(DataCountDistinctAggregator.F_COUNT))
+                    && !b0.containsKey(DataCountDistinctAggregator.F_CAPPED), "hourly distinct count (2 of 3 values)");
+            Document x0 = agg(DataCollection.COUNT_DISTINCT, DataAggregationPeriod.HOUR, kol, H0);
+            check(x0 != null && Long.valueOf(2).equals(x0.get(DataCountDistinctAggregator.F_DISTINCT)), "Kolkata (+5:30) encrypted values compared decrypted (2)");
+            aggregate(DataCollection.COUNT_DISTINCT, DataAggregationPeriod.DAY, DAY, false);
+            Document bd = agg(DataCollection.COUNT_DISTINCT, DataAggregationPeriod.DAY, utc, DAY);
+            check(bd != null && Long.valueOf(3).equals(bd.get(DataCountDistinctAggregator.F_DISTINCT)) && Long.valueOf(5).equals(bd.get(DataCountDistinctAggregator.F_COUNT))
+                    && !bd.containsKey(DataCountDistinctAggregator.F_PARTIAL), "daily distinct count from the raw values (3, not 2 + 2)");
+            // Raw values of the second hour removed (retention): the day keeps a lower bound, flagged partial
+            mongoTemplate.getCollection(DataCollection.COUNT_DISTINCT.getCollectionName()).deleteMany(new Document(DataRawValue.F_META_DEVICE_ID, utc.getId())
+                    .append(DataRawValue.F_AGGREGATION_TIME, new Document("$gte", new Date(H0 + H))));
+            aggregate(DataCollection.COUNT_DISTINCT, DataAggregationPeriod.DAY, DAY, false);
+            Document bp = agg(DataCollection.COUNT_DISTINCT, DataAggregationPeriod.DAY, utc, DAY);
+            check(bp != null && Boolean.TRUE.equals(bp.get(DataCountDistinctAggregator.F_PARTIAL)) && Long.valueOf(2).equals(bp.get(DataCountDistinctAggregator.F_DISTINCT))
+                    && Long.valueOf(5).equals(bp.get(DataCountDistinctAggregator.F_COUNT)), "day with removed raw values: lower bound flagged partial");
+            commonTestsService.success("[data] Count distinct hourly and daily aggregation verified");
+
+            // ------------------------------------------------------------------
             // Replay: same result, no duplicate; stop requested
             aggregate(DataCollection.CALCULATION, DataAggregationPeriod.HOUR, H0, false);
             aggregate(DataCollection.FIRST_LAST, DataAggregationPeriod.HOUR, H0, false);
@@ -208,7 +265,7 @@ public class DataValueAggregationTestsService {
                     && countAt(DataCollection.FIRST_LAST, utc, H0) == 3
                     && Long.valueOf(25).equals(agg(DataCollection.FIRST_LAST, DataAggregationPeriod.HOUR, utc, "index", H0).get(DataFirstLastAggregator.F_INCREASE)),
                     "replayed hours identical, no duplicate");
-            for ( DataCollection c : List.of(DataCollection.CALCULATION, DataCollection.FIRST_LAST) ) {
+            for ( DataCollection c : TESTED ) {
                 try {
                     aggregate(c, DataAggregationPeriod.HOUR, H0, true);
                     check(false, "stop request ignored by " + c.getCollectionName());
@@ -261,7 +318,12 @@ public class DataValueAggregationTestsService {
      */
     protected void aggregate(DataCollection c, DataAggregationPeriod p, long from, boolean stop) throws ITParseException {
         dataAggregationMongoTarget.deletePeriod(c, p, from, from + p.getDurationMs());
-        DataAggregator a = ( c == DataCollection.CALCULATION ) ? dataCalcAggregator : dataFirstLastAggregator;
+        DataAggregator a = switch (c) {
+            case CALCULATION -> dataCalcAggregator;
+            case FIRST_LAST -> dataFirstLastAggregator;
+            case COUNT -> dataCountAggregator;
+            default -> dataCountDistinctAggregator;
+        };
         a.aggregate(new DataAggregationContext("test", p, c, from, from + p.getDurationMs(), false, dataAggregationMongoTarget, () -> stop));
     }
 
