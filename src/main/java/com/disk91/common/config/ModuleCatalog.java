@@ -31,7 +31,8 @@ public class ModuleCatalog {
         FILES,
         ALERTS,
         CONTACTS,
-        CUSTOM
+        DATA,
+        CUSTOM      // always keep custom last
     }
 
     public static String getServiceName(ModuleCatalog.Modules service) {
@@ -55,6 +56,8 @@ public class ModuleCatalog {
             return "alerts";
         } else if (service == ModuleCatalog.Modules.CONTACTS) {
             return "contacts";
+        } else if (service == ModuleCatalog.Modules.DATA) {
+            return "data";
         } else if (service == ModuleCatalog.Modules.CUSTOM) {
             return "custom";
         }

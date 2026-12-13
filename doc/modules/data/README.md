@@ -95,6 +95,10 @@ aggregations are computed in memory, and the result is then flushed to the stora
 Aggregation processing may consume a significant amount of memory, especially if the number of devices and the size of the 
 data become large, particularly for newly generated data within the hourly period. In that case, splitting the processing will be useful.
 
+The framework running the aggregation jobs (schedule, positions, catch up, replay, parallelism, metrics, audit,
+supervision APIs) is described in [Aggregation framework](aggregation.md).
+Supervision front-end (god admin): skill [skills/skill_data_aggregation](skills/skill_data_aggregation/SKILL.md).
+
 The job must always aim to aggregate data over a one-hour period, then over a one-day period, generally relying on the one-hour data. 
 If the system falls behind in its aggregations, it must still process the data hour by hour so that memory consumption remains 
 controlled and globally stable for a constant data volume.
@@ -368,3 +372,5 @@ Front-end usage: skill [skills/skill_device_data](skills/skill_device_data/SKILL
 | `data.query.default.hours` | 24 | Period returned when no start is given |
 | `data.query.max.values` | 20000 | Maximum number of values returned by a query |
 | `data.query.max.fields` | 50 | Maximum number of fields of a query |
+
+The `data.aggr.*` keys of the aggregation framework are listed in [Aggregation framework](aggregation.md#configuration-dataproperties).
