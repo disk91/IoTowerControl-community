@@ -108,6 +108,27 @@ Read errors: `data-store-device-invalid`, `data-store-name-invalid`, `data-store
 `data-store-period-invalid` (`ITParseException`), `data-store-value-not-found` (`ITNotFoundException`),
 `data-store-too-many-values` (`ITOverQuotaException`).
 
+## Deleting the data of a device
+
+`DataStoreService.delete(deviceId)` (or `delete(device)`) removes **all** the data of a device:
+
+1. the non aggregated values of the 7 collections `data_raw_*` (in parallel, routed to the shard of the device);
+2. the aggregated values in MongoDB, hourly and daily, of all the aggregation methods (`data_hour_*`, `data_day_*`);
+3. the files of the archived months (`{root}/aggr/{h1}/{h2}/{deviceId}/`, with the empty parent directories).
+
+The non aggregated values are removed first: an aggregation run afterward finds nothing for the device. Steps 2 and 3
+wait for the end of an export / reload of archived months running on the same instance, so a deleted device is not
+written again in a file. Returns the number of values removed from MongoDB (non aggregated + aggregated), logs the
+detail (`Data of device <id> removed: <n> values, <n> aggregated values, <n> files`). Can be called again: nothing to
+remove returns 0.
+
+Call it **once the device is deleted** (no more frames): an aggregation job already running when the deletion happens
+(other thread or instance) may still store results it read before. Calling it again later removes them.
+
+Errors: `data-store-device-invalid` (id null or not matching `[A-Za-z0-9_-]{1,64}`, logged: the id is used in file
+paths), `data-store-delete-failed`, `data-aggr-delete-failed` (database), `data-aggr-file-delete-failed` (files)
+(`ITParseException`). A failure can be fixed by calling it again.
+
 ## What is stored
 
 Each value becomes one measurement of the time series collection of its aggregation (see the Storage section of the

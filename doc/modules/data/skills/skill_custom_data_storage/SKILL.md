@@ -4,7 +4,7 @@ description: A skill to write a backend custom service (Java 21 / Spring Boot) t
 license: GPL-3.0
 metadata:
   author: "disk91"
-  version: "1.0.0"
+  version: "1.1.0"
 ---
 
 # Custom service data storage
@@ -162,6 +162,14 @@ Object v = last.getValue();                // Long, Double, Boolean, String, Lis
 - Read only the period you need with `getBetween`; for long periods, process them in slices (one day at a time).
 - Numbers: compare with `((Number) v).doubleValue()`; an integer value is a `Long`, not an `Integer`.
 
+## Deleting the data of a device
+
+`dataStoreService.delete(deviceId)` (or `delete(device)`) removes all the data of a device: non aggregated values,
+aggregated values in MongoDB (hourly, daily) and the files of the archived months. Returns the number of values removed
+from MongoDB. Call it once the device is deleted (no more frames); it can be called again (returns 0 when nothing is
+left, removes what a running aggregation stored meanwhile). Never call it to "reset" a device that keeps receiving
+data: the history is lost, files included.
+
 ## Computing data from the frames: the pivot processor chain
 
 To compute values each time a frame is received (derived values), register a processor in the pivot chain, after the
@@ -186,7 +194,7 @@ personal or secret. See the complete example in the asset.
 
 | Slug | Exception | Cause |
 |---|---|---|
-| `data-store-device-invalid` | `ITParseException` | device null or without id |
+| `data-store-device-invalid` | `ITParseException` | device null or without id; `delete` with an id not matching `[A-Za-z0-9_-]{1,64}` |
 | `data-store-name-invalid` | `ITParseException` | name null or not matching `[A-Za-z0-9_-]{1,64}` |
 | `data-store-type-invalid` | `ITParseException` | point without type |
 | `data-store-time-invalid` | `ITParseException` | negative time or time in the future |
@@ -199,6 +207,9 @@ personal or secret. See the complete example in the asset.
 | `data-store-period-invalid` | `ITParseException` | negative start or end before the start |
 | `data-store-value-not-found` | `ITNotFoundException` | `getLast` on a field without value |
 | `data-store-too-many-values` | `ITOverQuotaException` | `getBetween` period with too many values |
+| `data-store-delete-failed` | `ITParseException` | `delete`: non aggregated values not removed (call again) |
+| `data-aggr-delete-failed` | `ITParseException` | `delete`: aggregated values not removed (call again) |
+| `data-aggr-file-delete-failed` | `ITParseException` | `delete`: files not removed (call again) |
 
 Translations: `doc/modules/data/i18n.md`.
 
