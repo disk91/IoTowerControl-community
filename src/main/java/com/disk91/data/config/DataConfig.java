@@ -203,6 +203,36 @@ public class DataConfig {
         return dataAggrCompactStillRadiusM;
     }
 
+    @Value("${data.aggr.file.enabled:true}")
+    protected boolean dataAggrFileEnabled;
+    public boolean isDataAggrFileEnabled() {
+        return dataAggrFileEnabled;
+    }
+
+    @Value("${data.aggr.file.root:/data/}")
+    protected String dataAggrFileRoot;
+    public String getDataAggrFileRoot() {
+        return dataAggrFileRoot;
+    }
+
+    @Value("${data.aggr.file.retention.hour.years:10}")
+    protected int dataAggrFileRetentionHourYears;
+    public int getDataAggrFileRetentionHourYears() {
+        return dataAggrFileRetentionHourYears;
+    }
+
+    @Value("${data.aggr.file.retention.day.years:10}")
+    protected int dataAggrFileRetentionDayYears;
+    public int getDataAggrFileRetentionDayYears() {
+        return dataAggrFileRetentionDayYears;
+    }
+
+    @Value("${data.aggr.file.export.delay.days:2}")
+    protected int dataAggrFileExportDelayDays;
+    public int getDataAggrFileExportDelayDays() {
+        return dataAggrFileExportDelayDays;
+    }
+
     @Value("${data.aggr.distinct.max.values:10000}")
     protected int dataAggrDistinctMaxValues;
     public int getDataAggrDistinctMaxValues() {

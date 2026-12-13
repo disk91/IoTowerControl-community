@@ -209,6 +209,62 @@ The aggregated values are stored by a `DataAggregationTarget`, selected with `da
 - `file`: reserved, not implemented (the aggregations are disabled with an error log when selected). A new target is a
   Spring bean implementing `DataAggregationTarget` (`init`, `deletePeriod`, `store`, `forEach`).
 
+The long term storage of the aggregated values is the **archive in files** below: MongoDB is the buffer of the recent
+months, the jobs always work on MongoDB.
+
+### Archive of the aggregated data in files
+
+`DataAggregationArchiveService` and `DataFileStore`. MongoDB keeps the aggregated values of the recent months only:
+each complete month is exported in files then **removed from MongoDB**.
+
+**Organization**: one file per **device**, **aggregation method**, **period** and **month** (aggregation time):
+
+```
+{data.aggr.file.root}/aggr/{h1}/{h2}/{deviceId}/{method}/{hour|day}/{yyyy}/{yyyy-mm}.jsonl.gz
+/data/aggr/3f/a2/6b2c1f0e8a1d4c3b2a190807/calc/hour/2026/2026-11.jsonl.gz
+/data/aggr/3f/a2/6b2c1f0e8a1d4c3b2a190807/calc/day/2026/2026-11.jsonl.gz
+```
+
+- `data.aggr.file.root` (`/data/`): data directory of the installation, like `/files/` for the files module (the
+  container mounts `./data` on `/data`). A local disk or a local mount (NFS). When it is not writable the export is
+  disabled (warning at start), the aggregated data stay in MongoDB.
+- `h1` / `h2`: two first bytes of the SHA-256 of the device id (256 × 256 directories): the device ids start with
+  their creation time, the hash spreads them. Each directory stays small: devices per leaf, ≤ 7 methods per device,
+  2 periods, one directory per year, 12 files per year.
+- `method`: the collection without `data_raw_` (`calc`, `counter`, `first_last`, `count`, `count_distinct`,
+  `compact`). A device has a method directory only when it has values of this method.
+- Device ids other than `[A-Za-z0-9_-]{1,64}` are refused (`data-aggr-file-device-invalid`, no path injection).
+- **Content**: gzip of JSON lines (MongoDB extended JSON: long, double, dates and arrays keep their type), one
+  aggregated value per line `{ time, name, <results> }` sorted by time then name: the same results as the MongoDB
+  documents. Encrypted values stay encrypted.
+- **Reading a device over a period**: the path is computed (no index): the files of the months covered are read
+  (`DataFileStore.read(deviceId, collection, period, from, to, consumer)`), the recent months come from MongoDB.
+
+**Export of a month** (by the instance handling both job types of the collection, when none of its jobs run and no
+recalculation waits; its jobs wait during the export):
+
+1. The month is complete: its hours **and the first hour of the next month** (start value of the sequential
+   aggregations) are aggregated, its days too, plus `data.aggr.file.export.delay.days` (2) days aggregated after the
+   month (recent recalculations stay in MongoDB). The oldest month with values in MongoDB is exported first.
+2. Hourly then daily values streamed from MongoDB sorted by device: one file per device, written in a temporary
+   file of the same directory, synced, then renamed (a visible file is always complete).
+3. Export recorded in `data_aggr_exports` (`{ collection, month, exportedAt, devices, values }`), then the month
+   removed from MongoDB. After a failure the export is done again from the start (files replaced).
+
+**Replay or recalculation of an exported month**: before a job runs on a period of an exported month, the month is
+**loaded back in MongoDB** from its files (hours and days), the files and the export record are removed; the job then
+runs as usual and the month is exported again once complete. The aggregations never read the files, a file is never
+stale. A reload is done again from the start after a failure (the month is first removed from MongoDB). Cost: the
+devices having a file for the month are found by walking the directories (rare operation).
+
+**Retention**: once a day the files of the months older than `data.aggr.file.retention.hour.years` /
+`.day.years` (10 years) are removed with their empty directories and their export records; the temporary files left by
+a stopped write are removed after one day.
+
+**Metrics**: `data_aggr_file_exports_total` (months exported), `data_aggr_file_reloads_total` (months loaded back),
+`data_aggr_file_lines_total` (values written). Logs: `Aggregated <collection> of <month> exported in files: <devices>
+devices, <values> values in <ms> ms`, `... loaded back from the files ...`.
+
 ### Counter aggregation (collection `data_raw_counter`)
 
 Family fields with the aggregation `counter`: a counter that only grows (pulses, people, energy index...) but can be
@@ -471,6 +527,10 @@ is called; an `ITParseException` (short slug) marks the job failed.
 | `data.aggr.compact.max.segments.hour` / `.day` | 60 / 96 | Compact: most segments per hour / day, beyond it the same number of fixed slots |
 | `data.aggr.compact.track.points.hour` / `.day` | 30 / 100 | Compact: most points of a position track per hour / day |
 | `data.aggr.compact.still.radius.m` | 50 | Compact: still radius and minimum movement threshold (meters), the threshold is max(radius, 2 × accuracy) |
+| `data.aggr.file.enabled` | true | Export the complete months in files (false: the aggregated data stay in MongoDB) |
+| `data.aggr.file.root` | /data/ | Data directory, the files are in `aggr/` |
+| `data.aggr.file.export.delay.days` | 2 | Days aggregated after a month before its export |
+| `data.aggr.file.retention.hour.years` / `.day.years` | 10 / 10 | Retention of the files |
 | `data.aggr.recalc.max.days` | 31 | Longest range of a recalculation request |
 | `data.aggr.initial.days.back` | 0 | First start: days aggregated before the last period ready |
 | `data.aggr.late.tolerance.minutes` | 60 | Delay behind the expected position before `late` |
@@ -485,6 +545,8 @@ is called; an `ITParseException` (short slug) marks the job failed.
 
 - The on the fly aggregation of the recent non aggregated data and the query API on the aggregated data
   (`DataResolution.HOUR` / `DAY` stay unavailable).
-- The file target.
+- The call of `DataStoreService.delete(deviceId)` (all the data of a device: raw, aggregated, files) when a device is
+  deleted: no device deletion event yet.
+- S3 storage of the files.
 - A retention per collection of the non aggregated data (`data.raw.retention.days` applies to all of them): remove the
   detail of `data_raw_compact` and `data_raw_none` sooner than the others.

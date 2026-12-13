@@ -7,9 +7,10 @@ A data point is a single piece of information. For example, a temperature is a d
 data points, such as temperature and humidity. In that case, these are two distinct data points attached to the same 
 reception ID, so they can be reconstructed if needed. They can also be processed completely independently.
 
-Data is stored in appropriate tables at its most detailed level and is regularly aggregated. These aggregates can be 
-stored in different targets, such as a database or files. Since aggregated data does not need to be modified afterward, 
-queries are generally historical or involve aggregations across devices, which are themselves relatively simple.
+Data is stored in appropriate tables at its most detailed level and is regularly aggregated (hourly, daily). The
+aggregates of the recent months are kept in the database, the complete months are then archived in files, one per
+device, aggregation method, period and month. Since aggregated data does not need to be modified afterward, queries
+are generally historical or involve aggregations across devices, which are themselves relatively simple.
 
 The size of the non-aggregated data stored in the database can represent significant volumes, since each data point from
 each device creates an entry in this table. As a result, this storage can become very large. We therefore choose to store
@@ -37,35 +38,37 @@ Data is stored in collections with similar aggregation behaviors, so aggregation
 collection without having to account for the actual nature of the data stored there. Aggregation is a parameter of the 
 received data and can therefore be used to route data storage to the appropriate location.
 
-- `none` No aggregation is required for this data. It will therefore be stored only in the table, without post-processing,
+- `none` (`data_raw_none`) No aggregation is required for this data. It will therefore be stored only in the table, without post-processing,
   for a duration determined by configuration.
 
-- `calculation` Data types aggregated as `SUM`, `AVERAGE`, `minimum`, or `maximum` are grouped under the same size and 
+- `calculation` (`data_raw_calc`) Data types aggregated as `SUM`, `AVERAGE`, `minimum`, or `maximum` are grouped under the same size and 
   all use the same type of processing. Depending on the case, part of the data may be ignored during restitution. 
   However, to simplify the calculations, the same processing can be applied to all of them, and they will be processed accordingly.
 
-- `count` The data is only counted. Therefore, what will be stored in the history is the number of occurrences of the data during this period.
+- `count` (`data_raw_count`) The data is only counted. Therefore, what will be stored in the history is the number of occurrences of the data during this period.
 
-- `countUnique` The data is counted, but only unique values are considered. Therefore, what will be stored in the history is 
+- `count_distinct` (`data_raw_count_distinct`) The data is counted, but only unique values are considered. Therefore, what will be stored in the history is 
    the number of unique occurrences of the data during this period. Here, aggregation over the daily period cannot be performed from the hourly aggregation.
 
-- `first_last_increase` The data will be aggregated by keeping either the first or the last value in the series. Depending on the
+- `first_last` (`data_raw_first_last`, aggregations `first`, `last`, `increase`) The data will be aggregated by keeping either the first or the last value in the series. Depending on the
    case, either the first or the last value will be used. Here, however, both boundaries will be stored so that both cases 
    can be handled within the same collection. This collection is also used to calculate the ingress for the aggregations performed using this approach.
 
-- `counter` A specific category of `increase` where the value can return to 0, or at least decrease before rising again. 
+- `counter` (`data_raw_counter`) A specific category of `increase` where the value can return to 0, or at least decrease before rising again. 
   In this case, we sum all possible increases that occurred over the period. Processing the entire dataset is required to perform this operation.
 
-- `compact` Values that can't be aggregated (states, modes, texts, booleans, arrays) but are worth keeping: only the changes
+- `compact` (`data_raw_compact`) Values that can't be aggregated (states, modes, texts, booleans, arrays) but are worth keeping: only the changes
   are kept, as periods of the same value (first and last time seen, number of values), with a maximum number of periods
   per hour / day (beyond it, fixed slots with the dominant value). The latitude / longitude fields in `compact` are kept
   together as a position: area (center, bounding box, radius), distance, still flag and a simplified track. Movement
   threshold: max(50 m, 2 × accuracy) when the frame has an `accuracy_meter` value. The detail can then be removed sooner.
   `none` stays the explicit choice of a value not worth keeping: never aggregated, removed after the retention.
 
-Aggregated data can be stored either in databases or in files, where it is classified by device, which is generally the search key, and then by the type of data being recorded.
-Each file contains one type of data over a given period, and queries can be performed by loading the relevant files.
-The configuration determines the target in the same way it determines retention. Since cleaning the database may be simpler than cleaning files, the file-based approach is preferred when very long-term storage is required, or even storage without cleanup, whereas the database may be preferred when data should be cleaned progressively over time.
+The aggregated data (hourly, daily) is first stored in the database, which acts as a buffer for the recent months. Each
+complete month is then archived in files and removed from the database. The files are classified by device, which is
+generally the search key, then by aggregation method, period (hour / day) and month: a search of a device over a period
+loads the few files of the months covered, without index nor heavy processing. The files are stored on a local disk
+(or a local mount) and kept 10 years by default. See [Implementation / Aggregated data storage](#aggregated-data-storage).
 
 
 ## Data Query
@@ -231,7 +234,8 @@ processor yet.
 `DataStoreService` (`com.disk91.data.services`) is the single entry point to store data points of a device: the
 decoded data processor uses it, and so can any custom service storing data coming from another source or computed
 from other data. It also reads the values of a field of a device (latest, last n, period) for the custom services,
-and the data query API reads through it. The points are described with `DataStorePoint` (`com.disk91.data.interfaces`). Usage, rules and
+and the data query API reads through it. `delete(deviceId)` removes all the data of a device (non aggregated,
+aggregated in MongoDB and files). The points are described with `DataStorePoint` (`com.disk91.data.interfaces`). Usage, rules and
 errors: [Custom service data storage](custom-service-data-storage.md), skill [skill_custom_data_storage](skills/skill_custom_data_storage/SKILL.md).
 
 ### Storage
@@ -290,8 +294,8 @@ bucket order. The aggregation time is a plain field: it is not monotonic (it goe
 saving time ends, it changes with the device timezone). An aggregation job looking for the local period `[A, B[`
 filters `time` in `[A - 14h, B + 12h[` (the offset of a timezone is between -12h and +14h) and `aggregationTime` in
 `[A, B[`: the time filter selects the buckets through the index, the aggregation time filter uses the min / max that
-each bucket keeps for every field. The aggregated collections (hourly, daily) will use the aggregation time (start of
-the local period) as time field.
+each bucket keeps for every field. The aggregated collections (hourly, daily) use the aggregation time (start of the
+local period) as time field.
 
 **Retention**: `data.raw.retention.days` is the `expireAfterSeconds` of the collections (0: kept forever), applied at
 each startup: MongoDB removes a bucket once all its values are older than the retention.
@@ -301,16 +305,58 @@ series (first data model) is renamed `<name>_legacy_<time>`: its data is kept bu
 
 The collections are **sharded** on `{ meta.deviceId: 1, meta.name: 1, time: 1 }` (range) when the MongoDB sharding is
 enabled: the buckets of a series stay on the same shard, a device query is routed to one shard, the aggregation jobs
-run on all the shards in parallel. Done once at startup (parameter `data.shard.init`, version 2, retried at the next
-start on failure). Indexes:
+run on all the shards in parallel. Done once at startup (parameter `data.shard.init`, version 3, retried at the next
+start on failure, a collection already sharded is accepted). Indexes:
 
 | Index | Keys | Usage |
 |---|---|---|
 | `data_dev_name_time` | `meta.deviceId, meta.name, time` | values of fields of a device over a period (API), shard key |
 | `meta_1_time_1` | `meta, time` | created by MongoDB with the collection |
 
-Not yet implemented: the aggregation jobs and the aggregated collections (hourly, daily) with their targets (database
-or files).
+### Aggregated data storage
+
+The aggregation jobs ([Aggregation framework](aggregation.md)) write the hourly and daily results in two stages:
+
+**1. MongoDB, buffer of the recent months**: time series collections `data_hour_<suffix>` / `data_day_<suffix>`, the
+suffix of the raw collection (`data_hour_calc`, `data_day_counter`...), `data_raw_none` has none. One document per
+field of a device and period:
+
+```json
+{
+  "time": "Date",                        // start of the period, aggregation time (local time of the device as UTC)
+  "meta": { "deviceId": "string", "name": "string" },
+  // results of the aggregation method, e.g. calc: count, sum, min, max, avg; counter: increase, last...
+  "encrypted": true                      // when the results of an encrypted field are encrypted
+}
+```
+
+Same index and shard key as the raw collections (`meta.deviceId, meta.name, time`, parameter `data.aggr.shard.init`),
+buckets of `data.aggr.hour.bucket.span.hours` (168) / `data.aggr.day.bucket.span.hours` (8760). The results of each
+method are described in [Aggregation framework](aggregation.md).
+
+**2. Files, archive of the complete months**: once a month is complete (its hours, the first hour of the next month and
+its days aggregated, plus `data.aggr.file.export.delay.days` days), it is exported in files then removed from MongoDB:
+
+```
+{data.aggr.file.root}/aggr/{h1}/{h2}/{deviceId}/{method}/{hour|day}/{yyyy}/{yyyy-mm}.jsonl.gz
+/data/aggr/3f/a2/6b2c1f0e8a1d4c3b2a190807/calc/hour/2026/2026-11.jsonl.gz
+```
+
+- `data.aggr.file.root` (`/data/`): data directory of the installation, like `/files/` for the files module (the
+  container mounts `itc/data` on `/data`). Not writable: the export is disabled, the aggregated data stay in MongoDB.
+- `h1` / `h2`: two first bytes of the SHA-256 of the device id, spreading the devices on 65536 directories (the device
+  ids start with their creation time); `method`: the collection suffix (`calc`, `counter`, `first_last`, `count`,
+  `count_distinct`, `compact`).
+- Content: gzip of JSON lines (MongoDB extended JSON, types kept), one aggregated value per line
+  `{ time, name, <results> }` sorted by time then name, the same results as in MongoDB, encrypted values stay
+  encrypted. Written in a temporary file then renamed: a visible file is always complete.
+- The exported months are recorded in `data_aggr_exports`. A replay or recalculation of an exported month loads it back
+  in MongoDB first (its files are removed), it is exported again once complete: the jobs never read the files.
+- Retention: `data.aggr.file.retention.hour.years` / `.day.years` (10 years), the older files are removed once a day.
+- Reading (`DataFileStore.read(deviceId, collection, period, from, to, consumer)`): the path is computed from the
+  device, the method and the months covered.
+
+Details: [Archive of the aggregated data in files](aggregation.md#archive-of-the-aggregated-data-in-files).
 
 ### Data query
 
@@ -325,8 +371,9 @@ or files).
 - `from` / `to`: period, both included, ms since epoch; default `to` = now, `from` = `to` - `data.query.default.hours`.
 - The caller does not know the aggregation of the fields: the **resolution** is chosen from the length of the period
   (`DataResolution.fromPeriod`): up to `data.query.raw.max.hours` (72h) the non aggregated values (`raw`) are
-  returned; above, the aggregated values will be returned (`hour`, then `day` for longer periods) once the
-  aggregations exist. For now these resolutions return the fields without values and `available: false`.
+  returned; above, the aggregated values will be returned (`hour`, then `day` for longer periods, read from MongoDB
+  for the recent months and from the files for the archived ones). The read of the aggregated values is not
+  implemented yet: these resolutions return the fields without values and `available: false`.
 - Raw values: the 7 collections are read in parallel (the collection of a field depends on its aggregation, which may
   change over time) with the index `meta.deviceId, meta.name, time`, sorted by time; the encrypted values are decrypted with
   the device key. At most `data.query.max.values` values are returned (the oldest ones): `truncated: true` and HTTP

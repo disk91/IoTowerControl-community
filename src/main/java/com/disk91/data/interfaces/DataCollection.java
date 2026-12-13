@@ -56,6 +56,17 @@ public enum DataCollection {
     }
 
     /**
+     * Get a collection from its MongoDB name
+     * @param name - collection name (data_raw_calc...)
+     * @return the collection, null when unknown
+     */
+    public static DataCollection fromCollectionName(String name) {
+        if ( name == null ) return null;
+        for ( DataCollection c : values() ) if ( c.collectionName.equals(name) ) return c;
+        return null;
+    }
+
+    /**
      * Get the collection where the values of a field with the given aggregation are stored
      * @param aggregation - aggregation of the family field, null or unknown are stored as NONE
      * @return the storage collection

@@ -200,6 +200,24 @@ public class DataAggregationMongoTarget implements DataAggregationTarget {
         }
     }
 
+    /**
+     * Convert a stored aggregated document into a value
+     * @param d - document of an aggregated collection
+     * @return the value, null when the document has no time or meta
+     */
+    public static DataAggregatedValue toValue(Document d) {
+        Document meta = d.get(DataRawValue.F_META, Document.class);
+        Date t = d.getDate(DataRawValue.F_TIME);
+        if ( meta == null || t == null ) return null;
+        DataAggregatedValue v = DataAggregatedValue.of(meta.getString(DataRawValue.F_DEVICE_ID), meta.getString(DataRawValue.F_NAME), t.getTime());
+        for ( Map.Entry<String, Object> e : d.entrySet() ) {
+            String k = e.getKey();
+            if ( "_id".equals(k) || DataRawValue.F_TIME.equals(k) || DataRawValue.F_META.equals(k) ) continue;
+            v.with(k, e.getValue());
+        }
+        return v;
+    }
+
     @Override
     public void forEach(DataCollection collection, DataAggregationPeriod period, long fromMs, long toMs, Consumer<DataAggregatedValue> consumer) throws ITParseException {
         try ( MongoCursor<Document> cur = mongoTemplate.getCollection(getCollectionName(collection, period))
@@ -207,17 +225,8 @@ public class DataAggregationMongoTarget implements DataAggregationTarget {
                 .batchSize(1000)
                 .iterator() ) {
             while ( cur.hasNext() ) {
-                Document d = cur.next();
-                Document meta = d.get(DataRawValue.F_META, Document.class);
-                Date t = d.getDate(DataRawValue.F_TIME);
-                if ( meta == null || t == null ) continue;
-                DataAggregatedValue v = DataAggregatedValue.of(meta.getString(DataRawValue.F_DEVICE_ID), meta.getString(DataRawValue.F_NAME), t.getTime());
-                for ( Map.Entry<String, Object> e : d.entrySet() ) {
-                    String k = e.getKey();
-                    if ( "_id".equals(k) || DataRawValue.F_TIME.equals(k) || DataRawValue.F_META.equals(k) ) continue;
-                    v.with(k, e.getValue());
-                }
-                consumer.accept(v);
+                DataAggregatedValue v = toValue(cur.next());
+                if ( v != null ) consumer.accept(v);
             }
         } catch (Exception x) {
             log.error("[data] Aggregated values of {} {} can't be read: {}", period.getValue(), collection.getCollectionName(), x.getClass().getSimpleName());

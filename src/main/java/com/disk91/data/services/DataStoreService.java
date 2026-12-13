@@ -38,6 +38,7 @@ import com.disk91.devices.mdb.repositories.DevicesRepository;
 import com.disk91.devices.services.DeviceCache;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.mongodb.client.model.Filters;
 import org.bson.Document;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -104,6 +105,9 @@ public class DataStoreService {
 
     @Autowired
     protected MongoTemplate mongoTemplate;
+
+    @Autowired
+    protected DataAggregationArchiveService dataAggregationArchiveService;
 
     private final ObjectMapper mapper = new ObjectMapper();
 
@@ -403,6 +407,60 @@ public class DataStoreService {
     protected Device reloadDevice(Device device) {
         Device d = devicesRepository.findOneDeviceById(device.getId());
         return ( d != null ) ? d : device;
+    }
+
+    // ==========================
+    // Deletion
+
+    /**
+     * Delete all the data of a device: the non aggregated values of all the collections, the aggregated values in
+     * MongoDB (hourly, daily) and the files of the archived months. The non aggregated values are removed first, so a
+     * later aggregation finds nothing for the device. To be called once the device is deleted (no more values): an
+     * aggregation job already running on another thread or instance may still store results read before the deletion.
+     * @param deviceId - device id
+     * @return the number of values and aggregated values removed from MongoDB
+     * @throws ITParseException - invalid device id (data-store-device-invalid), database or file failure
+     *                            (data-store-delete-failed, data-aggr-delete-failed, data-aggr-file-delete-failed)
+     */
+    public long delete(String deviceId) throws ITParseException {
+        if ( deviceId == null || !NAME_PATTERN.matcher(deviceId).matches() ) {
+            // The id is used in database filters and file paths
+            log.error("[data] Data deletion refused for an invalid device id");
+            throw new ITParseException("data-store-device-invalid");
+        }
+        long t0 = Now.NowUtcMs();
+        long raw = 0;
+        try ( ExecutorService ex = Executors.newVirtualThreadPerTaskExecutor() ) {
+            ArrayList<Future<Long>> futures = new ArrayList<>();
+            for ( DataCollection c : DataCollection.values() ) {
+                // Shard key / index prefix: routed to the shard of the device
+                futures.add(ex.submit(() -> mongoTemplate.getCollection(c.getCollectionName())
+                        .deleteMany(Filters.eq(DataRawValue.F_META_DEVICE_ID, deviceId)).getDeletedCount()));
+            }
+            for ( Future<Long> f : futures ) raw += f.get();
+        } catch (InterruptedException x) {
+            Thread.currentThread().interrupt();
+            log.error("[data] Values deletion of device {} interrupted", deviceId);
+            throw new ITParseException("data-store-delete-failed");
+        } catch (ExecutionException x) {
+            log.error("[data] Values of device {} can't be removed: {}", deviceId, ( x.getCause() != null ) ? x.getCause().getClass().getSimpleName() : "unknown");
+            throw new ITParseException("data-store-delete-failed");
+        }
+        DataAggregationArchiveService.DeviceDeletion aggr = dataAggregationArchiveService.deleteDevice(deviceId);
+        log.info("[data] Data of device {} removed: {} values, {} aggregated values, {} files in {} ms",
+                deviceId, raw, aggr.values(), aggr.files(), Now.NowUtcMs() - t0);
+        return raw + aggr.values();
+    }
+
+    /**
+     * Delete all the data of a device, see delete(String)
+     * @param device - device
+     * @return the number of values and aggregated values removed from MongoDB
+     * @throws ITParseException - invalid device, database or file failure
+     */
+    public long delete(Device device) throws ITParseException {
+        if ( device == null ) throw new ITParseException("data-store-device-invalid");
+        return delete(device.getId());
     }
 
     // ==========================

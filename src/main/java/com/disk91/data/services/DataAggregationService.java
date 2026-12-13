@@ -98,6 +98,9 @@ public class DataAggregationService {
     @Autowired
     protected CommonTestsService commonTestsService;
 
+    @Autowired
+    protected DataAggregationArchiveService dataAggregationArchiveService;
+
     @Autowired(required = false)
     protected List<DataAggregator> aggregatorBeans;
 
@@ -147,6 +150,11 @@ public class DataAggregationService {
     protected final AtomicInteger runningJobs = new AtomicInteger(0);
     // Lock owner id: instance id + random, unique for each run of the instance
     protected String runnerId;
+    // Archive in files: one operation at a time (export, reload, purge), the jobs of a collection wait during its
+    // export or reload; month to reload before a job can run on it
+    protected ExecutorService fileExecutor;
+    protected final Set<DataCollection> archiving = ConcurrentHashMap.newKeySet();
+    protected final ConcurrentHashMap<DataCollection, java.time.YearMonth> reloadRequested = new ConcurrentHashMap<>();
 
     @PostConstruct
     protected void initAggregation() {
@@ -184,6 +192,11 @@ public class DataAggregationService {
                 return t;
             }
         });
+        fileExecutor = Executors.newSingleThreadExecutor(task -> {
+            Thread t = new Thread(task, "data-aggr-file");
+            t.setDaemon(true);
+            return t;
+        });
         log.info("[data] Aggregation framework initialized, {} parallel jobs, target {}, ready {} min after the end of a local hour",
                 Math.max(1, dataConfig.getDataAggrParallelMax()), dataConfig.getDataAggrTarget(), readyDelayMs() / 60_000);
     }
@@ -191,6 +204,7 @@ public class DataAggregationService {
     @PreDestroy
     protected void stopAggregation() {
         stopping = true;
+        if ( fileExecutor != null ) fileExecutor.shutdownNow();
         if ( pool != null ) {
             pool.shutdown();
             try {
@@ -458,6 +472,80 @@ public class DataAggregationService {
             long expected = ( st.period == DataAggregationPeriod.HOUR ) ? expectedHour : expectedDay;
             st.lagS = ( aggregators.containsKey(st.collection) && stored >= 0 ) ? DataAggregationClock.lagMs(stored, expected) / 1000.0 : Double.NaN;
         }
+        // The functional tests run the archive operations themselves
+        if ( isEnabled() && !stopping && !commonTestsService.isFunctionalTestsRunning() ) archiveStep(nowMs);
+    }
+
+    /**
+     * Archive in files, for the collections whose two job types are handled by this instance and have no job running:
+     * reload a month needed by a job, otherwise export the oldest complete month; purge the old files once a day
+     * @param nowMs - current time
+     */
+    protected void archiveStep(long nowMs) {
+        dataAggregationArchiveService.refreshExported();
+        for ( DataCollection c : aggregators.keySet() ) {
+            TypeState h = states.get(DataAggregationPeriod.HOUR.getValue() + "." + c.getCollectionName());
+            TypeState d = states.get(DataAggregationPeriod.DAY.getValue() + "." + c.getCollectionName());
+            if ( h == null || d == null || !h.lockOwned || !d.lockOwned || h.position < 0 || d.position < 0 ) continue;
+            if ( !h.running.isEmpty() || !d.running.isEmpty() || archiving.contains(c) ) continue;
+            java.time.YearMonth reload = reloadRequested.remove(c);
+            if ( reload != null ) {
+                runArchive(c, "reload", () -> dataAggregationArchiveService.reloadMonth(c, reload));
+                continue;
+            }
+            if ( h.hasPending || d.hasPending ) continue;
+            try {
+                java.time.YearMonth m = dataAggregationArchiveService.nextExportable(c, h.position, d.position);
+                if ( m != null ) runArchive(c, "export", () -> dataAggregationArchiveService.exportMonth(c, m));
+            } catch (Exception x) {
+                log.error("[data] Export of {} not checked: {}", c.getCollectionName(), x.getClass().getSimpleName());
+            }
+        }
+        try {
+            fileExecutor.submit(() -> dataAggregationArchiveService.purge(Now.NowUtcMs(), false));
+        } catch (RejectedExecutionException ignored) {
+            // Stopping
+        }
+    }
+
+    @FunctionalInterface
+    protected interface ArchiveOperation {
+        long run() throws ITParseException;
+    }
+
+    /**
+     * Run an archive operation of a collection on the file thread, its jobs wait meanwhile
+     * @param c - collection
+     * @param name - operation name for the logs
+     * @param op - operation
+     */
+    protected void runArchive(DataCollection c, String name, ArchiveOperation op) {
+        archiving.add(c);
+        try {
+            fileExecutor.submit(() -> {
+                try {
+                    op.run();
+                } catch (ITParseException x) {
+                    log.error("[data] Archive {} of {} failed: {}", name, c.getCollectionName(), x.getMessage());
+                } catch (Exception x) {
+                    log.error("[data] Archive {} of {} failed: {}", name, c.getCollectionName(), x.getClass().getSimpleName());
+                } finally {
+                    archiving.remove(c);
+                }
+            });
+        } catch (RejectedExecutionException x) {
+            archiving.remove(c);
+        }
+    }
+
+    /**
+     * A job needs a period of an exported month: ask its reload (the oldest month first)
+     * @param c - collection
+     * @param periodStartMs - period start
+     */
+    protected void requestReload(DataCollection c, long periodStartMs) {
+        java.time.YearMonth m = DataFileStore.monthOf(periodStartMs);
+        reloadRequested.merge(c, m, (a, b) -> a.isBefore(b) ? a : b);
     }
 
     /**
@@ -469,6 +557,8 @@ public class DataAggregationService {
     protected void launch(TypeState st, long nowMs) {
         DataAggregator a = aggregators.get(st.collection);
         if ( a == null || !st.lockOwned || stopping || st.position < 0 || nowMs < st.retryAfterMs ) return;
+        // Export or reload in files of the collection running: its jobs wait
+        if ( archiving.contains(st.collection) ) return;
         int typeMax = a.isParallelizable() ? Math.max(1, dataConfig.getDataAggrParallelPerCollection()) : 1;
         int globalMax = Math.max(1, dataConfig.getDataAggrParallelMax());
         long p = st.period.getDurationMs();
@@ -481,6 +571,11 @@ public class DataAggregationService {
             // A job of a previous generation still runs on this period: wait for its end
             if ( st.running.contains(start) ) break;
             if ( !isReady(st, start, nowMs) ) break;
+            if ( dataAggregationArchiveService.isExported(st.collection, start) ) {
+                // Month in files (replay): loaded back in MongoDB first
+                requestReload(st.collection, start);
+                break;
+            }
             st.running.add(start);
             runningJobs.incrementAndGet();
             st.nextLaunch += p;
@@ -532,6 +627,11 @@ public class DataAggregationService {
             }
             if ( st.running.contains(start) ) continue;
             if ( st.period == DataAggregationPeriod.DAY && hoursPending(st.collection, start) ) continue;
+            if ( dataAggregationArchiveService.isExported(st.collection, start) ) {
+                // Month in files: loaded back in MongoDB first
+                requestReload(st.collection, start);
+                continue;
+            }
             DataAggregationJob claimed = claimPending(job, nowMs);
             if ( claimed == null ) continue;
             st.running.add(start);
