@@ -4,7 +4,7 @@ description: A skill to build the device family management pages (list, search, 
 license: GPL-3.0
 metadata:
   author: "disk91"
-  version: "1.6.0"
+  version: "1.7.0"
 ---
 
 # Device Family Management
@@ -400,6 +400,14 @@ then **final**:
   - `arrayCompatible: false` → not available when Array is on.
 - When the type or Array changes and the selected aggregation is no longer allowed, reset it to `none` and show a
   short warning on the row.
+- **`none` or `compact`** for a value that can't be aggregated (state, mode, text, boolean, position): `none` means the
+  value is not worth keeping, it is removed after the retention; `compact` keeps a compact history (only the value
+  changes) so it remains available after the detail is removed. Show both notes (`t(note-detail)`) side by side in the
+  select so the user makes an explicit choice; do not change `none` into `compact` automatically.
+- **Positions**: a field with the unit `latitude` or `longitude` set to `compact` is compacted with its pair as a
+  position (area, track). When one of the pair is `compact` and the other is not, show a non blocking warning on the
+  rows (`dev-family-ui-position-compact-pair`) and offer to set both (and the `accuracy_meter` field, if any) to
+  `compact`. The backend accepts it, but the fields are then compacted as two independent values.
 
 ### Card 5: decoder
 
@@ -611,7 +619,7 @@ families.
 | Scope | `personal`, `shared`, `public` |
 | Field type | `string`, `integer`, `double`, `boolean` (`integer` and `double` are numeric) |
 | Decoder type | `object` (implemented), `javascript`, `yaml_std` (not yet implemented) |
-| Aggregation | `none`, `sum`, `avg_min_max`, `min`, `max`, `count`, `count_distinct`, `first`, `last`, `increase`, `counter` — always use the `/aggregations` API for constraints and labels |
+| Aggregation | `none`, `sum`, `avg_min_max`, `min`, `max`, `count`, `count_distinct`, `first`, `last`, `increase`, `counter`, `compact` — always use the `/aggregations` API for constraints and labels |
 | Unit | about 190 values — always use the `/units` API, never hard-code the list |
 | Battery type | `LITHIUM_POLYMER_3V7`, `LITHIUM_POLYMER_7V4`, `LITHIUM_ION_3V0`, `LITHIUM_ION_3V6`, `NIMH_1V2`, `NIMH_2V4`, `NIMH_3V6`, `NIMH_4V8`, `UNKNOWN_BATTERY_TYPE`, `MAINS_POWERED` (upper case, as is). `MAINS_POWERED` = no battery, powered by the mains: capacity and low level are forced to 0 by the backend |
 
@@ -660,6 +668,9 @@ UI keys added by the implementation feedback (all listed in the asset): `dev-fam
 
 Before reporting the feature as done, check with a user having `ROLE_DEVICE_ADMIN` (fresh login):
 
+- the aggregation select lists `compact` (label and note from the catalog) for every type, arrays included, next to
+  `none` with both notes visible; a family with `latitude` in `compact` and `longitude` in `none` shows the pairing
+  warning and its fix sets both to `compact`;
 - the menu entry is visible, and hidden for a user without the role;
 - the list loads, an empty result shows the empty state with **New device family**; cascading filters, tags (AND),
   name (debounced) and Reset work; reload and back keep the criteria;

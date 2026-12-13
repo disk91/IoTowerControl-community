@@ -7,12 +7,13 @@ Nuxt 4 / Nuxt UI, TypeScript. `useApi()` is the application HTTP client (JWT, ba
 
 ```ts
 export type AggrPeriod = 'hour' | 'day';
-export type AggrJobStatus = 'running' | 'success' | 'failed' | 'aborted';
+export type AggrJobStatus = 'pending' | 'running' | 'success' | 'failed' | 'aborted';
 /** Overall state; a job type can also be 'waiting' (aggregator registered, no position yet) */
 export type AggrState = 'ok' | 'late' | 'failing' | 'idle' | 'disabled' | 'waiting';
 
 export const AGGR_COLLECTIONS = [
   'data_raw_none', 'data_raw_calc', 'data_raw_count', 'data_raw_count_distinct', 'data_raw_first_last', 'data_raw_counter',
+  'data_raw_compact',
 ] as const;
 export type AggrCollection = typeof AGGR_COLLECTIONS[number];
 
@@ -26,9 +27,10 @@ export interface AggrJob {
   periodEndMs: number;     // excluded
   status: AggrJobStatus;
   replay: boolean;         // the period had already been aggregated successfully
+  recalc: boolean;         // recalculation requested with the API (pending until run)
   instanceId: string;
-  startedMs: number;       // real time
-  endedMs: number;         // 0 while running
+  startedMs: number;       // real time (request time while pending)
+  endedMs: number;         // 0 while pending / running
   durationMs: number;
   items: number;           // aggregated values stored
   error: string | null;    // i18n slug, or a Java exception class name
@@ -46,6 +48,7 @@ export interface AggrTypeStatus {
   lagPeriods: number;          // periods still to aggregate
   late: boolean;
   running: number;
+  pending: number;             // recalculations waiting
   lastStatus: AggrJobStatus | null;
   lastError: string | null;
   lastSuccessMs: number | null;
@@ -64,6 +67,7 @@ export interface AggrStatus {
   readyDelayMs: number;    // delay after the end of a period before it is aggregated
   maxLagMs: number;
   running: number;
+  pending: number;         // recalculations waiting, all the job types
   runningJobs: AggrJob[];
   types: AggrTypeStatus[];
 }
@@ -75,6 +79,24 @@ export interface AggrJobsQuery {
   from?: number;           // job start, ms
   to?: number;
   limit?: number;          // default 100, max 1000
+}
+
+/** Range to recalculate (aggregation time): fromMs included (rounded down), toMs excluded (rounded up) */
+export interface AggrRecalcBody {
+  period: AggrPeriod;
+  collection: AggrCollection;
+  fromMs: number;
+  toMs: number;
+}
+
+export interface AggrRecalcResponse {
+  period: AggrPeriod;
+  collection: AggrCollection;
+  fromMs: number;          // range really queued
+  toMs: number;
+  periods: number;         // periods queued
+  alreadyPending: number;  // periods already waiting
+  days: number;            // days queued after the hours
 }
 
 export interface AggrReplayBody {
@@ -95,6 +117,8 @@ export function useAggregationApi() {
     status: () => api.get<AggrStatus>(`${BASE}/status`),
     jobs: (q: AggrJobsQuery = {}) => api.get<AggrJob[]>(`${BASE}/jobs`, { query: { ...q } }),
     replay: (body: AggrReplayBody) => api.put<AggrTypeStatus>(`${BASE}/replay`, body),
+    // 202: accepted, run asynchronously
+    recalculate: (body: AggrRecalcBody) => api.post<AggrRecalcResponse>(`${BASE}/recalculate`, body),
   };
 }
 ```
@@ -246,6 +270,26 @@ export function replayCount(type: AggrTypeStatus, fromMs: number): number {
   return start > type.positionMs ? 0 : Math.floor((type.positionMs - start) / p) + 1;
 }
 
+/** Range of a recalculation, aligned as the backend does, end limited to the aggregated periods */
+export function recalcRange(type: AggrTypeStatus, fromUtcMs: number, toUtcMs: number) {
+  const p = PERIOD_MS[type.period];
+  const from = Math.floor(fromUtcMs / p) * p;
+  let to = Math.ceil(toUtcMs / p) * p;
+  if (type.positionMs != null) {
+    to = Math.min(to, type.positionMs + p);
+    // Counters (not parallelizable): the period after the range is recalculated too
+    if (!type.parallelizable && to <= type.positionMs) to += p;
+  }
+  return { from, to };
+}
+
+/** Number of periods of a recalculation (for the confirmation), 0 when nothing is aggregated in the range */
+export function recalcCount(type: AggrTypeStatus, fromUtcMs: number, toUtcMs: number): number {
+  if (type.positionMs == null || toUtcMs <= fromUtcMs) return 0;
+  const { from, to } = recalcRange(type, fromUtcMs, toUtcMs);
+  return from > type.positionMs || to <= from ? 0 : (to - from) / PERIOD_MS[type.period];
+}
+
 /** Collection label key: data_raw_calc -> aggr-ui-collection-calc */
 export function collectionKey(c: string): string {
   return `aggr-ui-collection-${c.replace(/^data_raw_/, '').replace(/_/g, '-')}`;
@@ -302,6 +346,42 @@ async function confirmReplay(type: AggrTypeStatus, pickedUtcMs: number) {
 }
 ```
 
+## Recalculation flow
+
+```ts
+async function confirmRecalc(type: AggrTypeStatus, fromUtcMs: number, toUtcMs: number) {
+  const { t } = useI18n();
+  const count = recalcCount(type, fromUtcMs, toUtcMs);
+  if (count === 0) throw new Error('data-aggr-recalc-not-aggregated');
+  const { from, to } = recalcRange(type, fromUtcMs, toUtcMs);
+  const notes = [
+    type.period === 'hour' ? t('aggr-ui-recalc-days-too') : '',
+    !type.parallelizable ? t('aggr-ui-recalc-next-too') : '',
+  ].filter(Boolean).join(' ');
+  const ok = await confirmDialog({
+    title: t('aggr-ui-recalc-title'),
+    text: t('aggr-ui-recalc-confirm', {
+      count, collection: t(collectionKey(type.collection)),
+      from: formatAggrTime(from, type.period), to: formatAggrTime(to, type.period),
+    }) + (notes ? ' ' + notes : ''),
+  });
+  if (!ok) return null;
+  try {
+    const r = await useAggregationApi().recalculate({ period: type.period, collection: type.collection, fromMs: fromUtcMs, toMs: toUtcMs });
+    toast(t('aggr-ui-recalc-done', { periods: r.periods, days: r.days })
+      + (r.alreadyPending ? ' ' + t('aggr-ui-recalc-already', { n: r.alreadyPending }) : ''));
+    await useAggregationStatus().refresh();
+    return r;
+  } catch (e: any) {
+    // 404 data-aggr-raw-expired / data-aggr-raw-not-found: source values not available, nothing queued, no retry
+    throw new Error(e?.data?.message ?? 'aggr-ui-load-error');
+  }
+}
+```
+
+Follow the waiting jobs with `useAggregationApi().jobs({ status: 'pending', collection })` or the `pending` counters of
+the status: they disappear when done (history `success`, `recalc: true`).
+
 ## Errors
 
 | HTTP | `message` | Display |
@@ -310,3 +390,5 @@ async function confirmReplay(type: AggrTypeStatus, pickedUtcMs: number) {
 | 400 | `data-aggr-replay-from-invalid`, `data-aggr-replay-not-past` | Translated, in the replay dialog |
 | 403 | `data-aggr-god-admin-only` or empty | `aggr-ui-forbidden`, stop polling, hide the indicator |
 | 404 | `data-aggr-replay-no-position` | Translated, in the replay dialog |
+| 400 | `data-aggr-recalc-range-invalid`, `data-aggr-recalc-too-large`, `data-aggr-recalc-not-aggregated`, `data-aggr-no-aggregator`, `data-aggr-disabled` | Translated, in the recalculation dialog |
+| 404 | `data-aggr-raw-expired`, `data-aggr-raw-not-found` | Translated, in the recalculation dialog, no retry |

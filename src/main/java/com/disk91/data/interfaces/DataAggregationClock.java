@@ -48,13 +48,16 @@ public final class DataAggregationClock {
     }
 
     /**
-     * Delay after the end of a local period before it can be aggregated
-     * @param maxBehindHours - largest timezone shift behind UTC of the devices (hours)
-     * @param marginMinutes - additional margin (late frames, asynchronous storage)
+     * Delay after the end of a period (aggregation time) before it can be aggregated: the period must be complete for
+     * all the timezones (largest shift behind UTC + margin) and at least minAgeHours old
+     * @param maxBehindHours - largest timezone shift behind UTC (hours)
+     * @param marginMinutes - margin for the late frames (minutes)
+     * @param minAgeHours - minimum age of the period after its end (hours)
      * @return the delay in ms
      */
-    public static long readyDelayMs(int maxBehindHours, int marginMinutes) {
-        return Math.max(0, maxBehindHours) * HOUR_MS + Math.max(0, marginMinutes) * 60_000L;
+    public static long readyDelayMs(int maxBehindHours, int marginMinutes, int minAgeHours) {
+        long tz = Math.max(0, maxBehindHours) * HOUR_MS + Math.max(0, marginMinutes) * 60_000L;
+        return Math.max(tz, Math.max(0, minAgeHours) * HOUR_MS);
     }
 
     /**
@@ -140,6 +143,29 @@ public final class DataAggregationClock {
     public static long initialDayPosition(long firstHour) {
         long ceil = floor(firstHour + DAY_MS - 1, DataAggregationPeriod.DAY);
         return ceil - DAY_MS;
+    }
+
+    /**
+     * True when the non aggregated values of a period are still kept: the data older than the retention are removed by
+     * MongoDB (whole buckets, the values newer than the retention are always kept)
+     * @param fromMs - start of the first period (aggregation time)
+     * @param nowMs - current time
+     * @param retentionDays - retention of the non aggregated data, 0 or less: kept forever
+     * @return true when all the values of the periods are kept
+     */
+    public static boolean isRawRetained(long fromMs, long nowMs, int retentionDays) {
+        if ( retentionDays <= 0 ) return true;
+        return rawFromMs(fromMs) >= nowMs - retentionDays * DAY_MS;
+    }
+
+    /**
+     * End of the period containing the instant (exclusive), the instant itself when aligned
+     * @param ms - instant
+     * @param period - period
+     * @return the end of the period
+     */
+    public static long ceil(long ms, DataAggregationPeriod period) {
+        return floor(ms + period.getDurationMs() - 1, period);
     }
 
     /**

@@ -29,6 +29,7 @@ import com.disk91.data.interfaces.*;
 import com.disk91.data.mdb.entities.DataRawValue;
 import com.mongodb.client.MongoCollection;
 import com.mongodb.client.MongoCursor;
+import com.mongodb.MongoCommandException;
 import com.mongodb.client.MongoDatabase;
 import com.mongodb.client.model.Filters;
 import org.bson.Document;
@@ -57,7 +58,7 @@ public class DataAggregationMongoTarget implements DataAggregationTarget {
     private final Logger log = LoggerFactory.getLogger(this.getClass());
 
     // Version of the shard configuration of the aggregated collections
-    protected static final long SHARD_VERSION = 1;
+    protected static final long SHARD_VERSION = 2;
     protected static final String SHARD_PARAM = "data.aggr.shard.init";
     protected static final String INDEX_DEV_NAME_TIME = "data_aggr_dev_name_time";
 
@@ -136,12 +137,24 @@ public class DataAggregationMongoTarget implements DataAggregationTarget {
         if ( p.getLongValue() >= SHARD_VERSION ) return;
         try {
             MongoDatabase adminDB = mongoTemplate.getMongoDatabaseFactory().getMongoDatabase("admin");
+            boolean allDone = true;
             for ( DataAggregationPeriod per : DataAggregationPeriod.values() ) {
                 for ( DataCollection c : DataCollection.values() ) {
-                    adminDB.runCommand(new Document("shardCollection", commonConfig.getMongoDatabase() + "." + getCollectionName(c, per))
-                            .append("key", Data.devNameTimeKey()));
+                    // One collection at a time: a new collection is sharded even when the others already are
+                    String name = getCollectionName(c, per);
+                    try {
+                        adminDB.runCommand(new Document("shardCollection", commonConfig.getMongoDatabase() + "." + name)
+                                .append("key", Data.devNameTimeKey()));
+                    } catch (MongoCommandException x) {
+                        // AlreadyInitialized: sharded by a previous version
+                        if ( x.getErrorCode() != 23 ) {
+                            log.error("[data] Aggregated collection {} can't be sharded: {}", name, x.getErrorCodeName());
+                            allDone = false;
+                        }
+                    }
                 }
             }
+            if ( !allDone ) return;
             p.setLongValue(SHARD_VERSION);
             paramRepository.save(p);
             log.info("[data] Aggregated collections sharded, version is Now {}", SHARD_VERSION);

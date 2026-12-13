@@ -24,6 +24,7 @@ public class ActionCatalog {
         AGGREGATION_SUCCESS,
         AGGREGATION_FAILURE,
         AGGREGATION_REPLAY,
+        AGGREGATION_RECALC,
 
         UNKNOWN
     }
@@ -41,6 +42,8 @@ public class ActionCatalog {
                 return "aggregation_failure";
             case AGGREGATION_REPLAY:
                 return "aggregation_replay";
+            case AGGREGATION_RECALC:
+                return "aggregation_recalc";
             case UNKNOWN:
             default:
                 return "unknown";

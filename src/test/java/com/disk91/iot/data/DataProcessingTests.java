@@ -70,6 +70,8 @@ public class DataProcessingTests {
             assertEquals(DataCollection.FIRST_LAST, DataCollection.fromAggregation(a));
         }
         assertEquals(DataCollection.COUNTER, DataCollection.fromAggregation(DeviceFamilyAggregation.COUNTER));
+        assertEquals(DataCollection.COMPACT, DataCollection.fromAggregation(DeviceFamilyAggregation.COMPACT));
+        assertEquals("data_raw_compact", DataCollection.COMPACT.getCollectionName());
     }
 
     @Test

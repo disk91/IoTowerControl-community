@@ -155,6 +155,24 @@ public class DataConfig {
         return dataAggrReadyMarginMinutes;
     }
 
+    @Value("${data.aggr.ready.min.age.hours:48}")
+    protected int dataAggrReadyMinAgeHours;
+    public int getDataAggrReadyMinAgeHours() {
+        return dataAggrReadyMinAgeHours;
+    }
+
+    @Value("${data.aggr.counter.lookback.hours:168}")
+    protected int dataAggrCounterLookbackHours;
+    public int getDataAggrCounterLookbackHours() {
+        return dataAggrCounterLookbackHours;
+    }
+
+    @Value("${data.aggr.recalc.max.days:31}")
+    protected int dataAggrRecalcMaxDays;
+    public int getDataAggrRecalcMaxDays() {
+        return dataAggrRecalcMaxDays;
+    }
+
     @Value("${data.aggr.initial.days.back:0}")
     protected int dataAggrInitialDaysBack;
     public int getDataAggrInitialDaysBack() {

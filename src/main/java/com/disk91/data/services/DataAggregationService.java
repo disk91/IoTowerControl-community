@@ -44,6 +44,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.mongodb.core.FindAndModifyOptions;
+import org.springframework.data.mongodb.core.BulkOperations;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.index.Index;
 import org.springframework.data.mongodb.core.query.Criteria;
@@ -121,6 +122,8 @@ public class DataAggregationService {
         protected final TreeSet<Long> done = new TreeSet<>();
         protected final TreeSet<Long> running = new TreeSet<>();
         protected boolean lockOwned = false;
+        // Recalculation jobs may be waiting (refreshed by the scheduler, set by a request)
+        protected volatile boolean hasPending = false;
         protected int consecutiveFailures = 0;
         protected long retryAfterMs = 0;
         protected volatile double lagS = Double.NaN;
@@ -289,7 +292,8 @@ public class DataAggregationService {
      * @return the delay in ms
      */
     public long readyDelayMs() {
-        return DataAggregationClock.readyDelayMs(dataConfig.getDataAggrTimezoneMaxBehindHours(), dataConfig.getDataAggrReadyMarginMinutes());
+        return DataAggregationClock.readyDelayMs(dataConfig.getDataAggrTimezoneMaxBehindHours(), dataConfig.getDataAggrReadyMarginMinutes(),
+                dataConfig.getDataAggrReadyMinAgeHours());
     }
 
     /**
@@ -447,6 +451,7 @@ public class DataAggregationService {
             if ( active && acquireLock(st, nowMs) ) {
                 if ( stored < 0 ) stored = initPosition(st, nowMs);
                 syncPosition(st, stored, "param");
+                st.hasPending = hasPendingJobs(st);
                 launch(st, nowMs);
             }
             // Delay behind the expected position, computed by all the instances
@@ -489,6 +494,57 @@ public class DataAggregationService {
                 break;
             }
         }
+        // Recalculations use the remaining slots: the progression (on time aggregation) comes first
+        if ( st.hasPending ) launchPending(st, a, nowMs, typeMax, globalMax);
+    }
+
+    /**
+     * Launch the recalculation jobs waiting for a job type, oldest period first. A period after the position is left to
+     * the progression (replay done meanwhile); a day waits for the recalculation of its hours.
+     * @param st - job type, lock owned
+     * @param a - aggregator
+     * @param nowMs - current time
+     * @param typeMax - maximum jobs of the job type
+     * @param globalMax - maximum jobs of the instance
+     */
+    protected void launchPending(TypeState st, DataAggregator a, long nowMs, int typeMax, int globalMax) {
+        if ( runningJobs.get() >= globalMax || st.running.size() >= typeMax ) return;
+        List<DataAggregationJob> pending;
+        try {
+            pending = mongoTemplate.find(new Query(Criteria.where("period").is(st.period).and("collection").is(st.collection)
+                    .and("status").is(DataAggregationJobStatus.PENDING)).with(Sort.by(Sort.Direction.ASC, "periodStartMs"))
+                    .limit(typeMax + 24), DataAggregationJob.class);
+        } catch (Exception x) {
+            log.error("[data] Aggregation recalculations of {} can't be read: {}", st.key, x.getClass().getSimpleName());
+            return;
+        }
+        if ( pending.isEmpty() ) {
+            st.hasPending = false;
+            return;
+        }
+        for ( DataAggregationJob job : pending ) {
+            if ( runningJobs.get() >= globalMax || st.running.size() >= typeMax ) return;
+            long start = job.getPeriodStartMs();
+            if ( start > st.position ) {
+                // Not aggregated anymore (position moved back): the progression aggregates it
+                closePending(job, "data-aggr-recalc-replayed", nowMs);
+                continue;
+            }
+            if ( st.running.contains(start) ) continue;
+            if ( st.period == DataAggregationPeriod.DAY && hoursPending(st.collection, start) ) continue;
+            DataAggregationJob claimed = claimPending(job, nowMs);
+            if ( claimed == null ) continue;
+            st.running.add(start);
+            runningJobs.incrementAndGet();
+            try {
+                pool.submit(() -> runRecalcJob(st, a, claimed));
+            } catch (RejectedExecutionException x) {
+                st.running.remove(start);
+                runningJobs.decrementAndGet();
+                requeue(claimed);
+                return;
+            }
+        }
     }
 
     /**
@@ -526,24 +582,53 @@ public class DataAggregationService {
      * @param generation - generation of the state when launched
      */
     protected void runJob(TypeState st, DataAggregator a, long start, long generation) {
-        long end = start + st.period.getDurationMs();
         long t0 = Now.NowUtcMs();
         DataAggregationJob job = new DataAggregationJob();
         job.setPeriod(st.period);
         job.setCollection(st.collection);
         job.setPeriodStartMs(start);
-        job.setPeriodEndMs(end);
+        job.setPeriodEndMs(start + st.period.getDurationMs());
         job.setStatus(DataAggregationJobStatus.RUNNING);
         job.setInstanceId(commonConfig.getInstanceId());
         job.setRunnerId(runnerId);
         job.setStartedMs(t0);
         job.setExpireAt(new Date(t0 + Math.max(1, dataConfig.getDataAggrHistoryDays()) * DataAggregationClock.DAY_MS));
+        DataAggregationJobStatus s = execute(st, a, job, true);
+        onJobEnd(st, start, generation, s == DataAggregationJobStatus.SUCCESS, s == DataAggregationJobStatus.ABORTED, Now.NowUtcMs());
+    }
+
+    /**
+     * Run one recalculation job (claimed): same processing, the position is not changed
+     * @param st - job type
+     * @param a - aggregator
+     * @param job - history entry, running
+     */
+    protected void runRecalcJob(TypeState st, DataAggregator a, DataAggregationJob job) {
+        DataAggregationJobStatus s = execute(st, a, job, false);
+        onRecalcEnd(st, job.getPeriodStartMs(), s, Now.NowUtcMs());
+    }
+
+    /**
+     * Aggregate one period: removal of its previous results, aggregation, then history, metrics and audit. A
+     * recalculation interrupted by the instance stop is put back in the waiting jobs.
+     * @param st - job type
+     * @param a - aggregator
+     * @param job - history entry, running
+     * @param insert - create the history entry (job of the progression)
+     * @return SUCCESS, FAILED or ABORTED
+     */
+    protected DataAggregationJobStatus execute(TypeState st, DataAggregator a, DataAggregationJob job, boolean insert) {
+        long start = job.getPeriodStartMs();
+        long end = job.getPeriodEndMs();
+        long t0 = job.getStartedMs();
         boolean success = false;
         String error = null;
         long items = 0;
         try {
-            job.setReplay(isAlreadyAggregated(st, start));
-            job = mongoTemplate.insert(job);
+            if ( insert ) {
+                job.setReplay(isAlreadyAggregated(st, start));
+                mongoTemplate.insert(job);
+            }
             target.deletePeriod(st.collection, st.period, start, end);
             items = a.aggregate(new DataAggregationContext(job.getId(), st.period, st.collection, start, end, job.isReplay(), target, () -> stopping));
             success = true;
@@ -560,13 +645,19 @@ public class DataAggregationService {
         job.setDurationMs(t1 - t0);
         job.setItems(items);
         job.setError(error);
+        if ( aborted && job.isRecalc() ) {
+            // Done again by the instance handling the job type
+            job.setStatus(DataAggregationJobStatus.PENDING);
+            job.setEndedMs(0);
+            job.setDurationMs(0);
+        }
         try {
             mongoTemplate.save(job);
         } catch (Exception x) {
             log.error("[data] Aggregation history not updated: {}", x.getClass().getSimpleName());
         }
         traceJob(st, job, success, aborted);
-        onJobEnd(st, start, generation, success, aborted, t1);
+        return success ? DataAggregationJobStatus.SUCCESS : ( aborted ? DataAggregationJobStatus.ABORTED : DataAggregationJobStatus.FAILED );
     }
 
     /**
@@ -601,7 +692,7 @@ public class DataAggregationService {
                         ModuleCatalog.Modules.DATA,
                         ActionCatalog.getActionName(ActionCatalog.Actions.AGGREGATION_SUCCESS),
                         "system",
-                        "Aggregation {1} of {2} for {3} done in {4} ms, {5} values" + ( job.isReplay() ? " (replay)" : "" ),
+                        "Aggregation {1} of {2} for {3} done in {4} ms, {5} values" + ( job.isRecalc() ? " (recalculation)" : ( job.isReplay() ? " (replay)" : "" ) ),
                         params
                 );
             }
@@ -650,6 +741,23 @@ public class DataAggregationService {
     }
 
     /**
+     * End of a recalculation job: the position is not changed, a failed recalculation is not retried (it can be
+     * requested again), the next jobs are launched
+     * @param st - job type
+     * @param start - period start
+     * @param status - result
+     * @param nowMs - current time
+     */
+    protected synchronized void onRecalcEnd(TypeState st, long start, DataAggregationJobStatus status, long nowMs) {
+        st.running.remove(start);
+        runningJobs.decrementAndGet();
+        if ( status == DataAggregationJobStatus.ABORTED ) return;
+        if ( status == DataAggregationJobStatus.SUCCESS ) st.consecutiveFailures = 0;
+        else st.consecutiveFailures++;
+        launchAll(nowMs);
+    }
+
+    /**
      * Move the position over the contiguous periods done. The stored position is updated only when it has not been
      * changed outside (compare and set): otherwise the state restarts from the stored position.
      * @param st - job type
@@ -685,6 +793,104 @@ public class DataAggregationService {
             TypeState ds = states.get(DataAggregationPeriod.DAY.getValue() + "." + collection.getCollectionName());
             if ( ds.position >= 0 ) syncPosition(ds, newPos, "replay");
         }
+    }
+
+    // ================================================================================================================
+    // Recalculations
+    // ================================================================================================================
+
+    /**
+     * Queue the recalculation of the periods [fromMs, endMs[ of a job type: one waiting job per period, a period
+     * already waiting is not queued twice. The jobs are run by the instance handling the job type, the position is not
+     * changed.
+     * @param period - period
+     * @param collection - collection
+     * @param fromMs - first period start, aligned
+     * @param endMs - end of the last period, aligned
+     * @param requester - login of the requester
+     * @return { periods queued, periods already waiting }
+     */
+    public int[] queueRecalculation(DataAggregationPeriod period, DataCollection collection, long fromMs, long endMs, String requester) {
+        long p = period.getDurationMs();
+        long now = Now.NowUtcMs();
+        Date expire = new Date(now + Math.max(1, dataConfig.getDataAggrHistoryDays()) * DataAggregationClock.DAY_MS);
+        BulkOperations bulk = mongoTemplate.bulkOps(BulkOperations.BulkMode.UNORDERED, DataAggregationJob.class);
+        int n = 0;
+        for ( long s = fromMs ; s < endMs ; s += p ) {
+            Query q = new Query(Criteria.where("period").is(period).and("collection").is(collection)
+                    .and("periodStartMs").is(s).and("status").is(DataAggregationJobStatus.PENDING));
+            Update u = new Update().setOnInsert("periodEndMs", s + p).setOnInsert("replay", true).setOnInsert("recalc", true)
+                    .setOnInsert("requestedBy", requester).setOnInsert("startedMs", now).setOnInsert("endedMs", 0L)
+                    .setOnInsert("durationMs", 0L).setOnInsert("items", 0L).setOnInsert("expireAt", expire);
+            bulk.upsert(q, u);
+            n++;
+        }
+        if ( n == 0 ) return new int[]{ 0, 0 };
+        int queued = bulk.execute().getUpserts().size();
+        states.get(period.getValue() + "." + collection.getCollectionName()).hasPending = true;
+        return new int[]{ queued, n - queued };
+    }
+
+    /**
+     * True when recalculation jobs are waiting for a job type
+     * @param st - job type
+     * @return true when at least one job is waiting
+     */
+    protected boolean hasPendingJobs(TypeState st) {
+        try {
+            return mongoTemplate.exists(new Query(Criteria.where("period").is(st.period).and("collection").is(st.collection)
+                    .and("status").is(DataAggregationJobStatus.PENDING)), DataAggregationJob.class);
+        } catch (Exception x) {
+            return false;
+        }
+    }
+
+    /**
+     * True when hours of a day are waiting or running for a recalculation: the day is recalculated after them
+     * @param collection - collection
+     * @param dayStart - day start
+     * @return true when the day must wait
+     */
+    protected boolean hoursPending(DataCollection collection, long dayStart) {
+        return mongoTemplate.exists(new Query(Criteria.where("period").is(DataAggregationPeriod.HOUR).and("collection").is(collection)
+                .and("recalc").is(true).and("status").in(DataAggregationJobStatus.PENDING, DataAggregationJobStatus.RUNNING)
+                .and("periodStartMs").gte(dayStart).lt(dayStart + DataAggregationClock.DAY_MS)), DataAggregationJob.class);
+    }
+
+    /**
+     * Take a waiting job (one instance only)
+     * @param job - waiting job
+     * @param nowMs - current time
+     * @return the job running, null when taken by another instance meanwhile
+     */
+    protected DataAggregationJob claimPending(DataAggregationJob job, long nowMs) {
+        return mongoTemplate.findAndModify(
+                new Query(Criteria.where("_id").is(job.getId()).and("status").is(DataAggregationJobStatus.PENDING)),
+                new Update().set("status", DataAggregationJobStatus.RUNNING).set("instanceId", commonConfig.getInstanceId())
+                        .set("runnerId", runnerId).set("startedMs", nowMs),
+                FindAndModifyOptions.options().returnNew(true), DataAggregationJob.class);
+    }
+
+    /**
+     * Put back a claimed job in the waiting jobs (not launched)
+     * @param job - job
+     */
+    protected void requeue(DataAggregationJob job) {
+        mongoTemplate.updateFirst(new Query(Criteria.where("_id").is(job.getId())),
+                new Update().set("status", DataAggregationJobStatus.PENDING), DataAggregationJob.class);
+    }
+
+    /**
+     * Close a waiting job without running it
+     * @param job - job
+     * @param reason - error slug
+     * @param nowMs - current time
+     */
+    protected void closePending(DataAggregationJob job, String reason, long nowMs) {
+        mongoTemplate.updateFirst(new Query(Criteria.where("_id").is(job.getId()).and("status").is(DataAggregationJobStatus.PENDING)),
+                new Update().set("status", DataAggregationJobStatus.ABORTED).set("endedMs", nowMs).set("error", reason), DataAggregationJob.class);
+        log.info("[data] Aggregation recalculation {} of {} for {} not needed: {}", job.getPeriod().getValue(), job.getCollection().getCollectionName(),
+                label(job.getPeriodStartMs()), reason);
     }
 
     // ================================================================================================================
@@ -735,6 +941,12 @@ public class DataAggregationService {
      * @param nowMs - current time
      */
     protected void abortStaleJobs(TypeState st, long nowMs) {
+        // Recalculations are waiting again, the other jobs are done again by the progression
+        mongoTemplate.updateMulti(
+                new Query(Criteria.where("period").is(st.period).and("collection").is(st.collection)
+                        .and("status").is(DataAggregationJobStatus.RUNNING).and("runnerId").ne(runnerId).and("recalc").is(true)),
+                new Update().set("status", DataAggregationJobStatus.PENDING).set("endedMs", 0L),
+                DataAggregationJob.class);
         mongoTemplate.updateMulti(
                 new Query(Criteria.where("period").is(st.period).and("collection").is(st.collection)
                         .and("status").is(DataAggregationJobStatus.RUNNING).and("runnerId").ne(runnerId)),

@@ -405,6 +405,52 @@ public class DataStoreService {
         return ( d != null ) ? d : device;
     }
 
+    // ==========================
+    // Aggregations
+
+    /**
+     * Get a device with its data encryption key, for the aggregations of its encrypted values
+     * @param deviceId - device id
+     * @return the device, null when it does not exist anymore or has no key
+     */
+    public Device getKeyedDevice(String deviceId) {
+        try {
+            Device d = deviceCache.getDevice(deviceId);
+            if ( !d.hasDataEncryptionKey() ) d = reloadDevice(d);
+            return d.hasDataEncryptionKey() ? d : null;
+        } catch (ITNotFoundException x) {
+            return null;
+        }
+    }
+
+    /**
+     * Decrypt a stored encrypted scalar value (raw or aggregated) into its clear string
+     * @param d - device, with its key
+     * @param stored - encrypted value as stored
+     * @return the clear string, null when it can't be decrypted (logged)
+     */
+    public String decryptToString(Device d, Object stored) {
+        if ( d == null || stored == null ) return null;
+        try {
+            return d.decryptString(String.valueOf(stored), devicesConfig.getDevicesDataEncryptionKey());
+        } catch (ITParseException x) {
+            log.error("[data] An encrypted value of device {} can't be decrypted ({})", d.getId(), x.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * Encrypt an aggregated scalar value with the device key, an aggregate of encrypted values is never stored in clear
+     * @param d - device, with its key
+     * @param value - clear value
+     * @return the encrypted string
+     * @throws ITParseException - when the encryption fails
+     */
+    public String encryptScalar(Device d, Object value) throws ITParseException {
+        if ( d == null || value == null ) throw new ITParseException("data-device-key-missing");
+        return d.encrypt(String.valueOf(value), devicesConfig.getDevicesDataEncryptionKey());
+    }
+
     /**
      * Decrypt a stored encrypted value (string, or list of strings for an array) and convert it into its type
      * @param d - device, with its key

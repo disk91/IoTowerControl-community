@@ -15,7 +15,7 @@ export type DeviceFamilyDecoderType = 'object' | 'javascript' | 'yaml_std';
 /** Aggregation value, see the /aggregations catalog for labels and constraints */
 export type DeviceFamilyAggregationValue =
     'none' | 'sum' | 'avg_min_max' | 'min' | 'max' | 'count' | 'count_distinct'
-    | 'first' | 'last' | 'increase' | 'counter';
+    | 'first' | 'last' | 'increase' | 'counter' | 'compact';
 
 /** One field of the data model */
 export interface DevFamilyField {
@@ -334,6 +334,16 @@ export function fixAggregation(field: DevFamilyField, catalog: DeviceFamilyAggre
     if (allowedAggregations(catalog, field.type, field.isArray).some(a => a.value === field.aggregation)) return false;
     field.aggregation = 'none';
     return true;
+}
+
+/** Position fields (unit latitude / longitude / accuracy_meter) whose compact aggregation is not paired:
+ *  returns the fields to set to 'compact' to keep the position as one element (empty = nothing to warn).
+ *  Warning only ('dev-family-ui-position-compact-pair', action 'dev-family-ui-position-compact-fix'), not blocking. */
+export function positionCompactMismatch(fields: DevFamilyField[]): DevFamilyField[] {
+    const pos = fields.filter(f => ['latitude', 'longitude', 'accuracy_meter'].includes(f.unit) && !f.isArray);
+    const latLon = pos.filter(f => f.unit !== 'accuracy_meter');
+    if (!latLon.some(f => f.aggregation === 'compact')) return [];
+    return pos.filter(f => f.aggregation !== 'compact');
 }
 
 /** Find a unit and its category in the cached catalog (for the label of the selected value) */

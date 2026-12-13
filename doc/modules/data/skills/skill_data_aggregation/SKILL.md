@@ -1,10 +1,10 @@
 ---
 name: skill_data_aggregation
-description: A skill to supervise the data aggregations as ROLE_GOD_ADMIN - a compact background indicator (ok / late / failing), a supervision page with the progress of each job type (hourly / daily, per collection), the running jobs, the job history as a timeline and duration chart, and the replay of past periods. Based on IoT Tower Control backend.
+description: A skill to supervise the data aggregations as ROLE_GOD_ADMIN - a compact background indicator (ok / late / failing), a supervision page with the progress of each job type (hourly / daily, per collection), the running jobs, the job history as a timeline and duration chart, the replay of past periods and the recalculation of a range. Based on IoT Tower Control backend.
 license: GPL-3.0
 metadata:
   author: "disk91"
-  version: "1.0.0"
+  version: "1.1.0"
 ---
 
 # Data aggregation supervision (god admin)
@@ -12,28 +12,32 @@ metadata:
 ## Overview
 
 The data module aggregates the non aggregated values of the devices every hour and every day, with one **job type**
-per period (`hour`, `day`) and per collection of values (`data_raw_calc`, `data_raw_counter`...): 12 job types. A
+per period (`hour`, `day`) and per collection of values (`data_raw_calc`, `data_raw_counter`, `data_raw_compact`...): 14 job types. A
 **job** aggregates one period (one hour or one day) of one collection. Each job type has a **position** (start of the
 last aggregated period) and an **expected position** (last period ready to be aggregated): the difference is the
 **delay**. The jobs, their duration, their result and the replays are traced in a history.
 
-A local hour is aggregated about **12h15 after its end** (timezones of the devices, configurable): this is normal and
+The aggregations start by themselves with the backend (scheduler every minute): the front-end never launches them,
+it only supervises, replays or recalculates.
+
+A local hour is aggregated about **48 hours after its end** (complete data for all the timezones, configurable): this is normal and
 not a delay. The delay is only reported when the position is behind the expected position by more than the
 tolerance (1 hour by default).
 
-Three APIs are offered, **reserved to the god admin** (`ROLE_GOD_ADMIN`, complete login, API key sessions refused):
+Four APIs are offered, **reserved to the god admin** (`ROLE_GOD_ADMIN`, complete login, API key sessions refused):
 
 | Method | Path | Usage |
 |---|---|---|
 | GET | `/data/1.0/aggregation/status` | Overall state (ok flag) and detail per job type |
 | GET | `/data/1.0/aggregation/jobs` | History of the jobs, most recent first, with filters |
-| PUT | `/data/1.0/aggregation/replay` | Aggregate again a job type from a period |
+| PUT | `/data/1.0/aggregation/replay` | Aggregate again a job type from a period up to now (position moved back) |
+| POST | `/data/1.0/aggregation/recalculate` | Aggregate again a range of a job type (position unchanged), asynchronous |
 
 This skill builds:
 
 1. a **background indicator** in the application header (god admin only), green / orange / red;
 2. an **Aggregations** page of the administration: summary, job types table, running jobs, history (timeline,
-   durations, failures), replay dialog.
+   durations, failures), replay dialog, recalculation dialog.
 
 The aggregated values themselves are displayed by the device data view (`skill_device_data`,
 `GET /data/1.0/device/{id}/values`), see "Related endpoints".
@@ -77,6 +81,13 @@ Every API returns an error with the `ActionResult` structure `{ "status": "...",
 - The **replay** removes and recomputes data: always ask for a confirmation showing the job type, the first period
   and the number of periods to aggregate again (`(positionMs - fromPeriod) / period + 1`). Hourly replay also replays
   the days containing these hours (say so in the confirmation).
+- **Replay or recalculation?** Offer both, with their help text: the replay (`aggr-ui-replay-help`) aggregates again
+  everything from a date up to now; the recalculation (`aggr-ui-recalc-help`) aggregates again only a range, the
+  following periods are kept. Prefer the recalculation for a limited correction (late frames on some hours).
+- The **recalculation** is accepted only when the source (non aggregated) values of the range still exist: a `404`
+  (`data-aggr-raw-expired`, `data-aggr-raw-not-found`) is a normal answer, display it translated in the dialog, never
+  retry it. It is asynchronous (`202`): show the number of periods queued and follow them with the status (`pending`)
+  and the history (`status=pending`, `recalc: true`).
 - Errors of a job (`lastError`, `error`) are i18n slugs (`data-aggr-*`) or, for an unexpected failure, a Java
   exception class name: translate when the key exists, otherwise display it as is in a monospace font.
 
@@ -94,7 +105,8 @@ Placed in the application header (or the admin menu), visible to the god admin o
 | (load error) | grey | question | `aggr-ui-state-unknown` |
 
 - A small dot / badge is enough; tooltip: state, number of running jobs, max delay, time of the last check.
-- When `running > 0`, add a discreet activity animation (spinner on the dot).
+- When `running > 0`, add a discreet activity animation (spinner on the dot); `pending > 0` (recalculations waiting)
+  in the tooltip.
 - Click: opens the Aggregations page.
 - Optionally notify (toast, once) when the state changes from `ok` to `late` or `failing`.
 
@@ -103,7 +115,8 @@ Placed in the application header (or the admin menu), visible to the god admin o
 ### Summary (top)
 
 - Large state badge (same colors), `aggr-ui-target` (`target`), readiness delay (`readyDelayMs`, "hours aggregated
-  12h15 after their end"), max delay, number of running jobs, last refresh time and a refresh button.
+  48 h after their end"), max delay, number of running jobs, number of recalculations waiting (`pending`), last
+  refresh time and a refresh button.
 - Auto refresh every 30 s while the page is visible (the page replaces the background poller meanwhile).
 
 ### Job types table
@@ -117,11 +130,11 @@ One row per job type (`types`), grouped by period (hourly first, daily), sortabl
 | Position | `positionMs` (aggregation time, UTC), `aggr-ui-no-position` when null |
 | Expected | `expectedMs` |
 | Delay | `lagPeriods` periods, orange when `late` |
-| Running | `running` (spinner when > 0) |
+| Running | `running` (spinner when > 0), `pending` recalculations as a badge |
 | Last success / failure | `lastSuccessMs` / `lastFailureMs` (relative time), `lastError` in the tooltip |
 | Jobs | `successCount` / `failureCount`, `avgDurationMs` |
 | Instance | `instanceId` (short) |
-| Actions | Replay (when `positionMs` is not null), History (opens the history filtered on the job type) |
+| Actions | Recalculate and Replay (when `positionMs` is not null and `aggregator` is true), History (opens the history filtered on the job type) |
 
 ### Running jobs
 
@@ -132,10 +145,10 @@ List of `runningJobs` (all the instances): job type, period, replay flag, start 
 
 - Filters: period, collection, status, start range (default last 24 h), limit (100, up to 1000).
 - **Timeline / Gantt** (optional): one line per job type, one bar per job from `startedMs` to `endedMs`, colored by
-  status, replays hatched.
+  status, replays hatched, recalculations dotted; waiting jobs (`pending`, `endedMs` 0) are not drawn.
 - **Duration chart**: `durationMs` per job over time (scatter or bars), one series per collection, failed jobs in red.
-- **Table**: start, job type, period (`periodStartMs` → `periodEndMs`, aggregation time), status, replay, duration,
-  values (`items`), instance, error. Most recent first; "load more" with a smaller `to` (the start of the oldest
+- **Table**: start (request time for a `pending` job), job type, period (`periodStartMs` → `periodEndMs`, aggregation
+  time), status, replay / recalculation (`recalc`), duration, values (`items`), instance, error. Most recent first; "load more" with a smaller `to` (the start of the oldest
   displayed job - 1).
 
 ### Replay dialog
@@ -147,6 +160,23 @@ List of `runningJobs` (all the instances): job type, period, replay flag, start 
 - On success (`200`, the new status of the job type is returned): update the row, toast `aggr-ui-replay-done`.
 - Errors: `400 data-aggr-replay-not-past` (date after the position), `404 data-aggr-replay-no-position` (job type not
   started), `400` invalid period / collection / date.
+
+### Recalculation dialog
+
+- Fields: period and collection (from the row), range **from / to** with two date-time pickers in **UTC / device local
+  time** (default: the day before the position), presets "last 24 hours aggregated" / "last 7 days aggregated" ending
+  at `positionMs + period`. The end must be after the start; the range is at most 31 days (backend configuration).
+- Show before sending the number of periods (`recalcCount()`) and, for an hourly recalculation, `aggr-ui-recalc-days-too`
+  (the days containing them are recalculated after them). For a job type not parallelizable (`parallelizable: false`,
+  ex: counters) add `aggr-ui-recalc-next-too` (the period after the range is recalculated too).
+- Confirmation `aggr-ui-recalc-confirm`, then `POST /recalculate`.
+- On `202`: toast `aggr-ui-recalc-done` with `periods` and `days` queued (and `alreadyPending` when > 0:
+  `aggr-ui-recalc-already`), the range really queued is `fromMs` → `toMs` of the response (rounded, limited to the
+  aggregated periods, extended for the counters): display it. Refresh the status.
+- Errors, displayed in the dialog: `404 data-aggr-raw-expired` (source values deleted by the retention),
+  `404 data-aggr-raw-not-found` (no source value in the range), `400 data-aggr-recalc-not-aggregated` (range not yet
+  aggregated, nothing to do), `400 data-aggr-recalc-too-large`, `400 data-aggr-recalc-range-invalid`,
+  `400 data-aggr-no-aggregator`, `400 data-aggr-disabled`.
 
 ### Empty and error states
 
@@ -166,27 +196,28 @@ Responses: `200` status, `403` (`data-aggr-god-admin-only`, or not god admin / A
   "state": "late",
   "nowMs": 1797163200000,
   "target": "mongo",
-  "readyDelayMs": 44100000,
+  "readyDelayMs": 172800000,
   "maxLagMs": 10800000,
   "running": 1,
+  "pending": 0,
   "runningJobs": [
     {
       "id": "6b2c1f0e8a1d4c3b2a190807", "period": "hour", "collection": "data_raw_calc",
       "periodStartMs": 1797105600000, "periodEndMs": 1797109200000, "status": "running", "replay": false,
-      "instanceId": "itc-01", "startedMs": 1797163190000, "endedMs": 0, "durationMs": 0, "items": 0, "error": null
+      "recalc": false, "instanceId": "itc-01", "startedMs": 1797163190000, "endedMs": 0, "durationMs": 0, "items": 0, "error": null
     }
   ],
   "types": [
     {
       "period": "hour", "collection": "data_raw_calc", "state": "late", "aggregator": true, "parallelizable": true,
       "positionMs": 1797102000000, "expectedMs": 1797112800000, "lagMs": 10800000, "lagPeriods": 3, "late": true,
-      "running": 1, "lastStatus": "success", "lastError": null, "lastSuccessMs": 1797163100000,
+      "running": 1, "pending": 0, "lastStatus": "success", "lastError": null, "lastSuccessMs": 1797163100000,
       "lastFailureMs": 1797150000000, "successCount": 712, "failureCount": 2, "avgDurationMs": 850,
       "instanceId": "itc-01"
     },
     {
       "period": "day", "collection": "data_raw_none", "state": "idle", "aggregator": false, "parallelizable": false,
-      "positionMs": null, "expectedMs": 1797033600000, "lagMs": 0, "lagPeriods": 0, "late": false, "running": 0,
+      "positionMs": null, "expectedMs": 1797033600000, "lagMs": 0, "lagPeriods": 0, "late": false, "running": 0, "pending": 0,
       "lastStatus": null, "lastError": null, "lastSuccessMs": null, "lastFailureMs": null, "successCount": 0,
       "failureCount": 0, "avgDurationMs": null, "instanceId": null
     }
@@ -196,8 +227,8 @@ Responses: `200` status, `403` (`data-aggr-god-admin-only`, or not god admin / A
 
 ### GET `/data/1.0/aggregation/jobs`
 
-Query parameters, all optional: `period` (`hour`, `day`), `collection` (`data_raw_calc`...), `status` (`running`,
-`success`, `failed`, `aborted`), `from` / `to` (job start, ms), `limit` (default 100, 1 to 1000).
+Query parameters, all optional: `period` (`hour`, `day`), `collection` (`data_raw_calc`...), `status` (`pending`,
+`running`, `success`, `failed`, `aborted`), `from` / `to` (job start, ms), `limit` (default 100, 1 to 1000).
 
 Responses: `200` list (empty when no job), `400` (`data-aggr-period-invalid`, `data-aggr-collection-invalid`,
 `data-aggr-status-invalid`, `data-aggr-range-invalid`, `data-aggr-limit-invalid`), `403`.
@@ -209,7 +240,7 @@ Responses: `200` list (empty when no job), `400` (`data-aggr-period-invalid`, `d
   {
     "id": "6b2c0e9d7f1a4b3c2d1e0f98", "period": "hour", "collection": "data_raw_counter",
     "periodStartMs": 1797098400000, "periodEndMs": 1797102000000, "status": "failed", "replay": false,
-    "instanceId": "itc-02", "startedMs": 1797150000000, "endedMs": 1797150002300, "durationMs": 2300,
+    "recalc": false, "instanceId": "itc-02", "startedMs": 1797150000000, "endedMs": 1797150002300, "durationMs": 2300,
     "items": 0, "error": "data-aggr-target-store-failed"
   }
 ]
@@ -229,13 +260,46 @@ Responses: `200` new status of the job type (same structure as an element of `ty
 { "period": "hour", "collection": "data_raw_calc", "fromMs": 1797026400000 }
 ```
 
+### POST `/data/1.0/aggregation/recalculate`
+
+Body (`DataAggregationRecalculateBody`): `period` (`hour` / `day`), `collection`, `fromMs` (included, rounded down to
+the period) and `toMs` (excluded, rounded up), aggregation time.
+
+The periods already aggregated of the range are queued (`pending` jobs) and aggregated again asynchronously by the
+backend, after removing their previous results; the position is not changed. Hourly: the days already aggregated
+containing the hours are queued too and recalculated after them. Job type not parallelizable (counter): the period
+following the range is recalculated too. **Accepted only when the source values of the range are available.**
+
+Responses: `202` accepted (`DataAggregationRecalculateResponseItf`), `400` (`data-aggr-period-invalid`,
+`data-aggr-collection-invalid`, `data-aggr-recalc-range-invalid`, `data-aggr-recalc-too-large`,
+`data-aggr-recalc-not-aggregated`, `data-aggr-no-aggregator`, `data-aggr-disabled`), `403`, `404`
+(`data-aggr-raw-expired`: older than the retention of the source values, `data-aggr-raw-not-found`: no source value in
+the range). Audited (`aggregation_recalc`) with the login of the requester.
+
+`POST /data/1.0/aggregation/recalculate`
+
+```json
+{ "period": "hour", "collection": "data_raw_counter", "fromMs": 1796860800000, "toMs": 1796947200000 }
+```
+
+```json
+{
+  "period": "hour", "collection": "data_raw_counter",
+  "fromMs": 1796860800000, "toMs": 1796950800000,
+  "periods": 25, "alreadyPending": 0, "days": 1
+}
+```
+
+Here 24 hours were requested; the counter aggregation uses the previous hour, so the hour following the range is
+recalculated too (25 periods, `toMs` one hour later), and the day containing them after them.
+
 ## Related endpoints
 
 | Method | Path | Usage | Skill |
 |---|---|---|---|
 | GET | `/users/1.0/profile/basic` | Roles of the connected user (`ROLE_GOD_ADMIN` to show the indicator) | `skill_user_login` |
 | GET | `/data/1.0/device/{id}/values` | Values of a device; `resolution: hour / day` returns `available: false` until the aggregated values can be queried | `skill_device_data` |
-| GET | `/audit/1.0/logs/search` | Audit entries `aggregation_success`, `aggregation_failure`, `aggregation_replay` (module `data`), search `aggregation_` | `skill_audit_list` |
+| GET | `/audit/1.0/logs/search` | Audit entries `aggregation_success`, `aggregation_failure`, `aggregation_replay`, `aggregation_recalc` (module `data`), search `aggregation_` | `skill_audit_list` |
 
 The Prometheus metrics (`data_aggr_*`, see `doc/modules/data/aggregation.md`) are for the monitoring stack
 (Grafana, alerts): the front-end uses the status API, not Prometheus.
@@ -255,3 +319,7 @@ UI labels `aggr-ui-*` and the API error messages are given in [assets/i18n.md](a
 - The history can be filtered, shows durations and failures with their translated error, and loads older jobs.
 - The replay asks for a confirmation with the number of periods, refuses a date after the position (translated
   error) and updates the row on success.
+- The recalculation asks for a confirmation with the number of periods (and the days / next period notes), shows the
+  range really queued after a `202`, the waiting jobs appear in the status and the history until they are done.
+- A recalculation of a range whose source values are expired or missing shows the translated `404` message in the
+  dialog, nothing is queued.

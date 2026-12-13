@@ -42,13 +42,16 @@ public class DataAggregationClockTests {
         assertEquals(DAY0 + 10 * H, DataAggregationClock.floor(DAY0 + 10 * H + 59 * 60_000L, DataAggregationPeriod.HOUR));
         assertEquals(DAY0, DataAggregationClock.floor(DAY0 + 23 * H, DataAggregationPeriod.DAY));
         assertEquals(DAY0 - D, DataAggregationClock.floor(DAY0 - 1, DataAggregationPeriod.DAY));
-        assertEquals(12 * H + 15 * 60_000L, DataAggregationClock.readyDelayMs(12, 15));
-        assertEquals(0, DataAggregationClock.readyDelayMs(-1, -5));
+        assertEquals(12 * H + 15 * 60_000L, DataAggregationClock.readyDelayMs(12, 15, 0));
+        assertEquals(0, DataAggregationClock.readyDelayMs(-1, -5, -1));
+        // Minimum age larger than the timezone delay
+        assertEquals(24 * H, DataAggregationClock.readyDelayMs(12, 15, 24));
+        assertEquals(14 * H, DataAggregationClock.readyDelayMs(14, 0, 2));
     }
 
     @Test
     public void testHourReadiness() {
-        long delay = DataAggregationClock.readyDelayMs(12, 15);
+        long delay = DataAggregationClock.readyDelayMs(12, 15, 0);
         // Local hour 10:00-11:00 is complete for UTC-12 at 23:00 UTC, + 15 min
         long hour = DAY0 + 10 * H;
         assertFalse(DataAggregationClock.isHourReady(hour, DAY0 + 23 * H + 14 * 60_000L, delay));
@@ -100,5 +103,20 @@ public class DataAggregationClockTests {
         assertNull(DataAggregationPeriod.fromValue("week"));
         assertEquals(DataAggregationTargetType.MONGO, DataAggregationTargetType.fromValue(" mongo "));
         assertNull(DataAggregationTargetType.fromValue("s3"));
+    }
+
+    @Test
+    public void testRecalculationHelpers() {
+        // Ceil: end of the period containing the instant, the instant itself when aligned
+        assertEquals(DAY0 + H, DataAggregationClock.ceil(DAY0 + 1, DataAggregationPeriod.HOUR));
+        assertEquals(DAY0 + H, DataAggregationClock.ceil(DAY0 + H, DataAggregationPeriod.HOUR));
+        assertEquals(DAY0 + D, DataAggregationClock.ceil(DAY0 + 5 * H, DataAggregationPeriod.DAY));
+        // Raw values kept forever without retention
+        assertTrue(DataAggregationClock.isRawRetained(0, DAY0, 0));
+        // Retention 30 days: the values of a period (from 14h before it, UTC+14) must be newer than now - 30 days
+        long now = DAY0 + 12 * H;
+        assertTrue(DataAggregationClock.isRawRetained(now - 30 * D + 14 * H, now, 30));
+        assertFalse(DataAggregationClock.isRawRetained(now - 30 * D + 13 * H, now, 30));
+        assertFalse(DataAggregationClock.isRawRetained(now - 40 * D, now, 30));
     }
 }
