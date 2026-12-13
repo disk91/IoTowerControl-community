@@ -4,7 +4,7 @@ description: A skill to supervise the data aggregations as ROLE_GOD_ADMIN - a co
 license: GPL-3.0
 metadata:
   author: "disk91"
-  version: "1.3.0"
+  version: "1.4.0"
 ---
 
 # Data aggregation supervision (god admin)
@@ -77,9 +77,9 @@ Every API returns an error with the `ActionResult` structure `{ "status": "...",
   `aggr-ui-local-time` ("device local time"), never converted to the browser timezone. `startedMs`, `endedMs`,
   `lastSuccessMs`, `lastFailureMs`, `nowMs` are real times: display them in the user timezone.
 - A job type with `aggregator: false` has no aggregation method yet: show it greyed (`idle`), it is not an error.
-  Today `data_raw_calc`, `data_raw_count`, `data_raw_count_distinct` (parallelizable), `data_raw_first_last` and
-  `data_raw_counter` (sequential) are aggregated; `data_raw_compact` is coming and `data_raw_none` is never aggregated
-  (explicit choice of the family). Never hard-code this list: use `aggregator` and `parallelizable` of the status.
+  Today `data_raw_calc`, `data_raw_count`, `data_raw_count_distinct`, `data_raw_compact` (parallelizable),
+  `data_raw_first_last` and `data_raw_counter` (sequential) are aggregated; `data_raw_none` is never aggregated
+  (explicit choice of the family): it stays `idle`. Never hard-code this list: use `aggregator` and `parallelizable` of the status.
 - `lagPeriods` is the number of periods still to aggregate: show "x hours behind" / "x days behind", not a raw ms.
 - The **replay** removes and recomputes data: always ask for a confirmation showing the job type, the first period
   and the number of periods to aggregate again (`(positionMs - fromPeriod) / period + 1`). Hourly replay also replays

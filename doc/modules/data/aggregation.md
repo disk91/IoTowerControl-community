@@ -261,7 +261,8 @@ has its encrypted counters skipped with a warning.
 ### Common processing of the value aggregators
 
 `DataCalcAggregator`, `DataFirstLastAggregator`, `DataCountAggregator` and `DataCountDistinctAggregator`
-(`com.disk91.data.aggregators`, base `DataAbstractAggregator`) work the same way, one collection at a time:
+(`com.disk91.data.aggregators`, base `DataAbstractAggregator`, also used by the counter and the compaction) work the
+same way, one collection at a time:
 
 - **Hourly**: the raw values of the local hour (`aggregationTime` in the period, `time` in the raw window) are read
   once, in no particular order (no sort), into **one accumulator per device field kept in memory** (about 200 bytes
@@ -364,6 +365,65 @@ Family fields with the aggregation `count_distinct` (different badges, devices s
 | `capped` | Present (`true`) when the limit of distinct values was reached: `distinct` is a lower bound |
 | `partial` | Day only, present (`true`) when the raw values of the day were no longer complete: `distinct` is a lower bound |
 
+### Compaction (collection `data_raw_compact`)
+
+Family fields with the aggregation `compact`: values that can't be aggregated but are worth keeping (states, modes,
+texts, booleans, arrays, positions), so their detail can be removed sooner. `none` stays the explicit choice of a
+value not worth keeping. `DataCompactAggregator`, **parallelizable**.
+
+- Hours **and days** are compacted **from the raw values** of their local period (segments and tracks of a day can't
+  be rebuilt from the hours without loss). The raw values are streamed sorted by device, field and time: the values of
+  **one device** are kept in memory, processed when the next device starts, then released.
+- **Values** (`DataCompactValues`): only the changes are kept, as **segments** of the same value with the real times
+  of the first and last values seen and their number. A segment does not span the silences of the device: it is cut
+  when no value is received for `data.aggr.compact.silence.minutes` (120). The segment covers the values seen, the
+  reader decides whether to extend it until the next one. At most `data.aggr.compact.max.segments.hour` (60) /
+  `.day` (96) segments; beyond it (value changing too often) the period is cut into the same number of **fixed slots**
+  of aggregation time (1 minute per hour, 15 minutes per day), each with its dominant value (held the longest: a value
+  is held from its time to the next value, the silence delay or the end of the period), its number of changes and of
+  distinct values. The size stays bounded, the changes over time stay visible. Compacting a value that changes at
+  every frame can take more space than its raw values: accepted, the size stays bounded.
+- **Positions** (`DataCompactPosition`): the `latitude` / `longitude` unit fields of the family in `compact` (non
+  array) are processed together, with the `accuracy_meter` field in `compact` when present (values of the same frame
+  joined on their real time). One latitude and one longitude are paired whatever their names; several pairs are
+  matched by name once the words latitude / longitude / lat / lon / lng / long / accuracy / acc are removed (`gps_lat`
+  + `gps_lon` + `gps_accuracy`). A latitude without its longitude in the family is compacted as a value. Positions out
+  of range or at (0, 0) (no fix) are ignored. The summary is stored **under the name of the latitude field**, the
+  longitude and accuracy fields have no aggregate of their own.
+  - **Movement threshold**: max(`data.aggr.compact.still.radius.m` (50), 2 × accuracy of the two positions): GPS
+    noise and imprecise positions (network, Wi-Fi with an accuracy of hundreds of meters) are not counted as moves.
+  - `distance`: sum of the moves above the threshold. `still`: `radius95` within max(50 m, 2 × median accuracy).
+  - `track`: the positions where the device moved, simplified (Douglas-Peucker, aligned points removed) to at most
+    `data.aggr.compact.track.points.hour` (30) / `.day` (100) points, first and last kept.
+- **Encryption**: the values of an encrypted field are decrypted to be compared and kept **as stored** (encrypted) in
+  the segments and slots; the summary of an encrypted position is stored as **one encrypted JSON string**.
+  `encrypted: true` for both. A device removed or without key has its encrypted fields skipped with a warning.
+- The positions are found with the family **at the time of the aggregation**: a family changed later does not change
+  the periods already compacted (replay to apply it).
+
+**Aggregated document of a value** (`data_hour_compact`, `data_day_compact`, `kind: "values"`):
+
+| Field | Content |
+|---|---|
+| `time`, `meta` | Start of the period (aggregation time), `{ deviceId, name }` |
+| `kind` | `values` |
+| `count` | Number of values of the period |
+| `mode` | `changes` (segments) or `slots` (value changing too often) |
+| `segments` | `changes`: `[{ v, from, to, n }]` value as stored, real times of its first / last value, number of values |
+| `slots`, `slotMs` | `slots`: `[{ t, v, c, d }]` slot start (aggregation time), dominant value, changes, distinct values; slot duration |
+| `last`, `lastTime` | Last value of the period, as stored, and its real time |
+| `encrypted` | `true` when the field is encrypted: `v` and `last` are the stored encrypted values |
+
+**Aggregated document of a position** (`kind: "position"`, `meta.name` = latitude field):
+
+| Field | Content |
+|---|---|
+| `kind` | `position` |
+| `lonName`, `accName` | Longitude field, accuracy field (absent when none) |
+| `count` | Number of valid positions |
+| `position` | `{ count, first: { t, lat, lon }, last, center: { lat, lon }, bbox: { minLat, minLon, maxLat, maxLon }, radius, radius95, distance, still, track: [[timeMs, lat, lon], ...] }` (meters); for an encrypted position, this document as one encrypted JSON string |
+| `encrypted` | `true` when one of the position fields is encrypted |
+
 ### Writing an aggregator
 
 ```java
@@ -407,6 +467,10 @@ is called; an `ITParseException` (short slug) marks the job failed.
 | `data.aggr.ready.min.age.hours` | 48 | Minimum age of a period after its end before its aggregation |
 | `data.aggr.counter.lookback.hours` | 168 | Counter and `increase`: search window of the last value before the hour when the previous hour has none |
 | `data.aggr.distinct.max.values` | 10000 | Count distinct: distinct values kept per device field and period, beyond it a lower bound flagged `capped` |
+| `data.aggr.compact.silence.minutes` | 120 | Compact: a segment of the same value is cut after this silence of the device |
+| `data.aggr.compact.max.segments.hour` / `.day` | 60 / 96 | Compact: most segments per hour / day, beyond it the same number of fixed slots |
+| `data.aggr.compact.track.points.hour` / `.day` | 30 / 100 | Compact: most points of a position track per hour / day |
+| `data.aggr.compact.still.radius.m` | 50 | Compact: still radius and minimum movement threshold (meters), the threshold is max(radius, 2 × accuracy) |
 | `data.aggr.recalc.max.days` | 31 | Longest range of a recalculation request |
 | `data.aggr.initial.days.back` | 0 | First start: days aggregated before the last period ready |
 | `data.aggr.late.tolerance.minutes` | 60 | Delay behind the expected position before `late` |
@@ -419,7 +483,8 @@ is called; an `ITParseException` (short slug) marks the job failed.
 
 ### Not yet implemented
 
-- The aggregator of the collection compact (`data_raw_none` is never aggregated).
 - The on the fly aggregation of the recent non aggregated data and the query API on the aggregated data
   (`DataResolution.HOUR` / `DAY` stay unavailable).
 - The file target.
+- A retention per collection of the non aggregated data (`data.raw.retention.days` applies to all of them): remove the
+  detail of `data_raw_compact` and `data_raw_none` sooner than the others.
