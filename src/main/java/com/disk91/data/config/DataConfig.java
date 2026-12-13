@@ -167,6 +167,42 @@ public class DataConfig {
         return dataAggrCounterLookbackHours;
     }
 
+    @Value("${data.aggr.compact.silence.minutes:120}")
+    protected int dataAggrCompactSilenceMinutes;
+    public int getDataAggrCompactSilenceMinutes() {
+        return dataAggrCompactSilenceMinutes;
+    }
+
+    @Value("${data.aggr.compact.max.segments.hour:60}")
+    protected int dataAggrCompactMaxSegmentsHour;
+    public int getDataAggrCompactMaxSegmentsHour() {
+        return dataAggrCompactMaxSegmentsHour;
+    }
+
+    @Value("${data.aggr.compact.max.segments.day:96}")
+    protected int dataAggrCompactMaxSegmentsDay;
+    public int getDataAggrCompactMaxSegmentsDay() {
+        return dataAggrCompactMaxSegmentsDay;
+    }
+
+    @Value("${data.aggr.compact.track.points.hour:30}")
+    protected int dataAggrCompactTrackPointsHour;
+    public int getDataAggrCompactTrackPointsHour() {
+        return dataAggrCompactTrackPointsHour;
+    }
+
+    @Value("${data.aggr.compact.track.points.day:100}")
+    protected int dataAggrCompactTrackPointsDay;
+    public int getDataAggrCompactTrackPointsDay() {
+        return dataAggrCompactTrackPointsDay;
+    }
+
+    @Value("${data.aggr.compact.still.radius.m:50}")
+    protected int dataAggrCompactStillRadiusM;
+    public int getDataAggrCompactStillRadiusM() {
+        return dataAggrCompactStillRadiusM;
+    }
+
     @Value("${data.aggr.distinct.max.values:10000}")
     protected int dataAggrDistinctMaxValues;
     public int getDataAggrDistinctMaxValues() {
