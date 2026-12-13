@@ -29,6 +29,7 @@ import com.disk91.devices.mdb.entities.Device;
 import com.disk91.devices.mdb.entities.sub.DevHardwareId;
 import com.disk91.devices.mdb.entities.sub.DeviceHistoryReason;
 import com.disk91.devices.mdb.repositories.DevicesRepository;
+import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.annotation.PostConstruct;
@@ -41,6 +42,7 @@ import org.springframework.stereotype.Service;
 
 import java.time.Duration;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 
 @Service
@@ -224,15 +226,17 @@ public class DevicesNwkCache {
 
     /**
      * We are going to create a device, but first we will make sure it has not been
-     * created in parallel, to avoid duplicates that would be problematic.
+     * created in parallel, to avoid duplicates that would be problematic. Only an actual creation is counted in the
+     * created devices metric (a device created in parallel is returned without being counted again).
      *
-     * @param d
-     * @param type
-     * @param key
-     * @param value
-     * @return
+     * @param d - device to create
+     * @param type - communication id type (LoRa, sigfox...)
+     * @param key - communication id key (deveui...)
+     * @param value - communication id value
+     * @param protocol - protocol id of the frame at the origin of the creation, for the metrics
+     * @return the created device, the device created in parallel, null on incoherent state
      */
-    synchronized public Device createDevice(Device d, String type, String key, String value) {
+    synchronized public Device createDevice(Device d, String type, String key, String value, String protocol) {
         String searchKey = type + ":" + key + ":" + value;
         DeviceNwkCacheEntry u = this.devicesCache.get(searchKey);
         if ( u == null) {
@@ -241,6 +245,8 @@ public class DevicesNwkCache {
             u = new DeviceNwkCacheEntry();
             u.deviceId = d.getId();
             this.devicesCache.put(u, searchKey);
+            incDevicesCreated(protocol);
+            log.info("[devices] Device {} created from a {} frame", d.getId(), ( protocol != null ) ? protocol : "unknown");
             return d;
         } else {
             try {
@@ -250,6 +256,47 @@ public class DevicesNwkCache {
                 return null;
             }
         }
+    }
+
+    // ================================================================================================================
+    // Metrics
+    // ================================================================================================================
+
+    protected static final String METRIC_DEVICES_CREATED = "devices_service_created";
+    protected static final String METRIC_UNKNOWN_PROTOCOL = "unknown";
+
+    // Created devices counters, one per protocol, registered with the first creation of the protocol
+    protected final ConcurrentHashMap<String, Counter> createdCounters = new ConcurrentHashMap<>();
+
+    /**
+     * Get the counter of the created devices for a protocol, registered in Prometheus when it does not exist yet
+     * @param protocol - protocol id, null or empty for unknown
+     * @return the counter
+     */
+    public Counter getDevicesCreatedCounter(String protocol) {
+        String p = ( protocol != null && !protocol.isEmpty() ) ? protocol : METRIC_UNKNOWN_PROTOCOL;
+        return createdCounters.computeIfAbsent(p, k -> Counter.builder(METRIC_DEVICES_CREATED)
+                .description("[Devices] Number of devices created from start")
+                .tag("protocol", k)
+                .register(meterRegistry));
+    }
+
+    /**
+     * Count one device creation
+     * @param protocol - protocol id of the frame at the origin of the creation
+     */
+    protected void incDevicesCreated(String protocol) {
+        getDevicesCreatedCounter(protocol).increment();
+    }
+
+    /**
+     * Total number of devices created from start, all the protocols
+     * @return the number of created devices
+     */
+    public long getDevicesCreated() {
+        long r = 0;
+        for ( Counter c : createdCounters.values() ) r += (long) c.count();
+        return r;
     }
 
     // @TODO - manage the broadcast request for user flush and scan for flush trigger on each of the instances

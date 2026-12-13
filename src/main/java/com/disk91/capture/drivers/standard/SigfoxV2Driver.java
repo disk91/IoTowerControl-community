@@ -216,7 +216,7 @@ public class SigfoxV2Driver extends AbstractProtocol {
                             // No group found but default group set... let's assume no data to enrich
                         }
                         dev.getAssociatedGroups().add(DevGroupAssociated.newGroupAssociated(group));
-                        d = devicesNwkCache.createDevice(dev,"sigfox", "deveui", nwkName);
+                        d = devicesNwkCache.createDevice(dev,"sigfox", "deveui", nwkName, protocol.getId());
                         if ( d != null  ) {
                             // record for billing
                             ArrayList<CustomField> params = new ArrayList<>();
