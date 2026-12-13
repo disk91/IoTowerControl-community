@@ -19,6 +19,8 @@
  */
 package com.disk91.data.api.interfaces;
 
+import com.disk91.data.interfaces.DataResolution;
+import com.disk91.devices.interfaces.DeviceFamilyAggregation;
 import com.disk91.devices.interfaces.DeviceFamilyFieldType;
 import com.disk91.devices.interfaces.DeviceFamilyFieldUnit;
 import io.swagger.v3.oas.annotations.media.ArraySchema;
@@ -77,6 +79,31 @@ public class DataFieldResponseItf {
             requiredMode = Schema.RequiredMode.REQUIRED
     )
     protected String display;
+
+    @Schema(
+            description = "Aggregation of the field (device family): gives the meaning of the values of the aggregated " +
+                    "resolutions",
+            example = "avg_min_max",
+            requiredMode = Schema.RequiredMode.REQUIRED
+    )
+    protected DeviceFamilyAggregation aggregation;
+
+    @Schema(
+            description = "Resolution of the values of this field: the one of the response, except for a field never " +
+                    "aggregated (aggregation none) in an hourly / daily response: raw, its received values",
+            example = "hour",
+            requiredMode = Schema.RequiredMode.REQUIRED
+    )
+    protected DataResolution resolution;
+
+    @Schema(
+            description = "Start of the values of this field when it is later than the start of the requested period " +
+                    "(ms since epoch): a field never aggregated returns its received values over the last 72 hours " +
+                    "(data.query.raw.max.hours) of the period only, nothing before. Null when the whole period is covered",
+            example = "1796645210000",
+            requiredMode = Schema.RequiredMode.NOT_REQUIRED
+    )
+    protected Long fromMs;
 
     @ArraySchema(
             arraySchema = @Schema(
@@ -145,4 +172,28 @@ public class DataFieldResponseItf {
     public void setPoints(List<DataPointResponseItf> points) {
         this.points = points;
     }
+    public DeviceFamilyAggregation getAggregation() {
+        return aggregation;
+    }
+
+    public void setAggregation(DeviceFamilyAggregation aggregation) {
+        this.aggregation = aggregation;
+    }
+
+    public DataResolution getResolution() {
+        return resolution;
+    }
+
+    public void setResolution(DataResolution resolution) {
+        this.resolution = resolution;
+    }
+
+    public Long getFromMs() {
+        return fromMs;
+    }
+
+    public void setFromMs(Long fromMs) {
+        this.fromMs = fromMs;
+    }
+
 }

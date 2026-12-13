@@ -21,6 +21,7 @@ package com.disk91.iot.data;
 
 import com.disk91.common.tools.exceptions.ITParseException;
 import com.disk91.data.interfaces.DataCollection;
+import com.disk91.data.interfaces.DataAggregationPeriod;
 import com.disk91.data.interfaces.DataResolution;
 import com.disk91.data.mdb.entities.DataRawValue;
 import com.disk91.data.services.DataValueConverter;
@@ -77,11 +78,22 @@ public class DataProcessingTests {
     @Test
     public void testResolution() {
         long h = 3_600_000L;
-        assertEquals(DataResolution.RAW, DataResolution.fromPeriod(0, 72 * h, 72));
-        assertEquals(DataResolution.HOUR, DataResolution.fromPeriod(0, 72 * h + 1, 72));
-        assertEquals(DataResolution.RAW, DataResolution.fromPeriod(0, 100 * h, 120));
-        assertTrue(DataResolution.RAW.isAvailable());
-        assertFalse(DataResolution.HOUR.isAvailable());
+        assertEquals(DataResolution.RAW, DataResolution.fromPeriod(0, 72 * h, 72, 31));
+        assertEquals(DataResolution.HOUR, DataResolution.fromPeriod(0, 72 * h + 1, 72, 31));
+        assertEquals(DataResolution.RAW, DataResolution.fromPeriod(0, 100 * h, 120, 31));
+        assertEquals(DataResolution.HOUR, DataResolution.fromPeriod(0, 31 * 24 * h, 72, 31));
+        assertEquals(DataResolution.DAY, DataResolution.fromPeriod(0, 31 * 24 * h + 1, 72, 31));
+        // A coarser resolution can be requested, never a finer one
+        assertTrue(DataResolution.DAY.isAllowed(0, h, 72, 31));
+        assertTrue(DataResolution.HOUR.isAllowed(0, 100 * h, 72, 31));
+        assertFalse(DataResolution.RAW.isAllowed(0, 100 * h, 72, 31));
+        assertFalse(DataResolution.HOUR.isAllowed(0, 40 * 24 * h, 72, 31));
+        assertNull(DataResolution.fromValue("auto"));
+        assertNull(DataResolution.fromValue(null));
+        assertEquals(DataResolution.DAY, DataResolution.fromValue("Day"));
+        assertThrows(IllegalArgumentException.class, () -> DataResolution.fromValue("minute"));
+        assertEquals(DataAggregationPeriod.HOUR, DataResolution.HOUR.getPeriod());
+        assertNull(DataResolution.RAW.getPeriod());
         assertEquals("raw", DataResolution.RAW.getValue());
     }
 

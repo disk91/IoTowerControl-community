@@ -60,14 +60,20 @@ public class ApiDataDevice {
      * Get the values of fields of a device over a period
      *
      * The values are read in the resolution matching the length of the period: non aggregated values up to 72h (by
-     * default), aggregated values above (not yet available, empty result). Optionally grouped by timestamp.
+     * default), hourly aggregates up to 31 days, daily aggregates above; a coarser resolution can be requested.
+     * Optionally grouped by timestamp.
      */
     @Operation(
             summary = "Get the values of fields of a device over a period",
             description = "Return the values of the requested fields (all the fields of the device family by default) " +
                     "between from and to (included, ms since epoch; default: the last 24 hours), each value with its " +
                     "timestamp, oldest first. The resolution is chosen from the length of the period: raw values up to " +
-                    "72 hours (configurable), aggregated values above (not yet available: empty values, available false). " +
+                    "72 hours, hourly aggregates up to 31 days, daily aggregates above (configurable); resolution=hour or " +
+                    "day requests a coarser one. Aggregated values: one point per local hour / day of the device (t = " +
+                    "real UTC start of the period) whose value follows the field aggregation (average with min / max, " +
+                    "sum, count, increase...); compact fields return their segments (t, to), positions their simplified " +
+                    "track; fields with aggregation none are flagged available=false. Periods not yet aggregated are " +
+                    "computed on the fly (provisionalFromMs). " +
                     "Numeric fields are flagged display=chart, boolean, string and array fields display=list. With " +
                     "grouped=true the values are returned in rows sharing the same timestamp. HTTP 206 when the number " +
                     "of values has been limited (truncated, the oldest values are returned). Requires the device read " +
@@ -77,7 +83,7 @@ public class ApiDataDevice {
                             content = @Content(schema = @Schema(implementation = DataDeviceValuesResponseItf.class))),
                     @ApiResponse(responseCode = "206", description = "Values limited to the oldest ones (truncated)",
                             content = @Content(schema = @Schema(implementation = DataDeviceValuesResponseItf.class))),
-                    @ApiResponse(responseCode = "400", description = "Invalid device id, period or field names", content = @Content(schema = @Schema(implementation = ActionResult.class))),
+                    @ApiResponse(responseCode = "400", description = "Invalid device id, period, field names or resolution", content = @Content(schema = @Schema(implementation = ActionResult.class))),
                     @ApiResponse(responseCode = "403", description = "No device read role on the device", content = @Content(schema = @Schema(implementation = ActionResult.class))),
                     @ApiResponse(responseCode = "404", description = "Device not found", content = @Content(schema = @Schema(implementation = ActionResult.class))),
             }
@@ -95,7 +101,8 @@ public class ApiDataDevice {
             @Parameter(description = "Comma separated field names, all the fields of the device family when empty") @RequestParam(value = "names", required = false) String names,
             @Parameter(description = "Start of the period, included (ms since epoch), default to - 24h") @RequestParam(value = "from", required = false) Long from,
             @Parameter(description = "End of the period, included (ms since epoch), default now") @RequestParam(value = "to", required = false) Long to,
-            @Parameter(description = "Group the values by timestamp (rows), default false") @RequestParam(value = "grouped", required = false, defaultValue = "false") boolean grouped
+            @Parameter(description = "Group the values by timestamp (rows), default false") @RequestParam(value = "grouped", required = false, defaultValue = "false") boolean grouped,
+            @Parameter(description = "Resolution: auto (default, from the length of the period), raw, hour or day; finer than the one of the period is refused") @RequestParam(value = "resolution", required = false) String resolution
     ) {
         try {
             DataDeviceValuesResponseItf r = dataQueryService.getDeviceValues(
@@ -106,6 +113,7 @@ public class ApiDataDevice {
                     from,
                     to,
                     grouped,
+                    resolution,
                     request
             );
             return new ResponseEntity<>(r, ( r.isTruncated() ) ? HttpStatus.PARTIAL_CONTENT : HttpStatus.OK);

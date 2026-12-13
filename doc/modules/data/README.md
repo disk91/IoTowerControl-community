@@ -360,7 +360,7 @@ Details: [Archive of the aggregated data in files](aggregation.md#archive-of-the
 
 ### Data query
 
-`GET /data/1.0/device/{id}/values?names=temperature,humidity&from=<ms>&to=<ms>&grouped=false`
+`GET /data/1.0/device/{id}/values?names=temperature,humidity&from=<ms>&to=<ms>&grouped=false&resolution=auto`
 
 - **Rights**: the requester needs the **device read** role on the device: global device read role, device read role
   on a group of the device, or owner of one of the groups of the device (decided by the users module through
@@ -369,45 +369,95 @@ Details: [Archive of the aggregated data in files](aggregation.md#archive-of-the
   `data.query.max.fields`). An unknown name is refused (`data-query-field-unknown`): only the fields of the current
   family data structure can be read.
 - `from` / `to`: period, both included, ms since epoch; default `to` = now, `from` = `to` - `data.query.default.hours`.
-- The caller does not know the aggregation of the fields: the **resolution** is chosen from the length of the period
-  (`DataResolution.fromPeriod`): up to `data.query.raw.max.hours` (72h) the non aggregated values (`raw`) are
-  returned; above, the aggregated values will be returned (`hour`, then `day` for longer periods, read from MongoDB
-  for the recent months and from the files for the archived ones). The read of the aggregated values is not
-  implemented yet: these resolutions return the fields without values and `available: false`.
+- **Resolution**: the caller does not know the aggregation of the fields, the resolution is chosen from the length of
+  the period (`DataResolution.fromPeriod`): up to `data.query.raw.max.hours` (72h) the non aggregated values (`raw`),
+  up to `data.query.hour.max.days` (31 days) the hourly aggregates (`hour`), the daily aggregates above (`day`).
+  `resolution=hour` / `day` asks for a coarser resolution (a week in days); a finer one than the period allows is
+  refused (`data-query-resolution-too-fine`), an unknown value too (`data-query-resolution-invalid`).
 - Raw values: the 7 collections are read in parallel (the collection of a field depends on its aggregation, which may
   change over time) with the index `meta.deviceId, meta.name, time`, sorted by time; the encrypted values are decrypted with
-  the device key. At most `data.query.max.values` values are returned (the oldest ones): `truncated: true` and HTTP
-  `206` above.
+  the device key.
+- At most `data.query.max.values` values are returned (the oldest ones, all the fields together): `truncated: true` and
+  HTTP `206` above.
 - Every value comes with its timestamp. Numeric non array fields are flagged `display: "chart"` (points ready for a
   time chart); boolean, string and array fields `display: "list"` (timestamped values for a table or a timeline).
+  Each field gives its `aggregation` (device family), the `resolution` of its values and `fromMs` when its values
+  start after the beginning of the period.
+- **Fields never aggregated** (`none`) in an hourly / daily response: their received values over the last
+  `data.query.raw.max.hours` (72h) of the requested period, the longest period of the raw resolution, and nothing
+  before (their older values are not summarized, and are removed by the retention): `resolution: "raw"`, `fromMs` =
+  start of this window (absent when it covers the whole period). They count in the limit of values.
 - `grouped=true`: the values are returned in `rows` sharing the same timestamp (`{ t, v: { name: value } }`), a field
-  without value at a timestamp is absent from the row. The values of a frame share the same timestamp, useful for a
-  multi-series chart or a table. The `points` of the fields are then empty.
+  without value at a timestamp is absent from the row. The values of a frame (raw) or of a period (aggregated) share
+  the same timestamp, useful for a multi-series chart or a table. The `points` of the fields are then empty.
+
+**Aggregated resolutions** (`DataAggregatedQueryService`), per aggregation method (collection), in parallel:
+
+1. The periods are the **local hours / days of the device** (aggregation time, see above): the requested period is
+   converted to aggregation time, each point carries the **real UTC start** of its period (`t`); the response gives
+   the device `timezone` to label the days.
+2. **Stored aggregates**: the files of the archived months covered (a stat per month, no index), then MongoDB
+   (`data_hour_*` / `data_day_*`, index `meta.deviceId, meta.name, time`); MongoDB wins when a month is in both (export
+   in progress). The encrypted results are decrypted with the device key.
+3. **Periods not yet aggregated** (after the position of the collection: the last ~48 hours by default, see
+   [When a period is aggregated](aggregation.md#when-a-period-is-aggregated)): computed **on the fly** from the non
+   aggregated values with the accumulators of the aggregators, the same rules (increase from the last value of the
+   previous period, counter resets, compaction segments and tracks). The response gives `provisionalFromMs`: the
+   values from this time may still change with late frames until their aggregation. The functional tests check that
+   the on the fly computation gives exactly the stored aggregates for the 6 methods.
+4. On the fly computation is limited to `data.query.live.max.hours` (168) before now: when the aggregation is late
+   beyond, the older periods without aggregate are missing and the response is flagged `partial: true`.
+
+Value of a point per field aggregation (`v`, with `n` the number of values of the period):
+
+| Field aggregation | `v` | Other point fields |
+|---|---|---|
+| `avg_min_max` | average | `min`, `max`, `n` |
+| `sum` / `min` / `max` | sum / lowest / highest value | `n` |
+| `count` | number of values | |
+| `count_distinct` | number of distinct values | `n`, `approx: true` when a lower bound (limit reached, raw values removed) |
+| `first` / `last` | first / last value of the period (any type) | `n` |
+| `increase` | increase over the period (from the last value of the previous period) | `n` |
+| `counter` | increase over the period, resets included | `n` |
+| `compact` value | one point per **segment** of the same value: `t` first value, `to` last value | `n`; slots (value changing too often): `t` slot start, `to` slot end, dominant value, `approx: true` |
+| `compact` latitude / longitude | one point per position of the simplified **track** (`t` real time of the position) | |
+| `compact` accuracy | `radius95` of the positions of the period (meters) | `n` |
+| `none` | the **received values** of the last `data.query.raw.max.hours` (72h) of the period, nothing before: field `resolution: "raw"`, `fromMs` start of this window | raw points `{ t, v }` |
+
+The numbers keep their type: integers for the integer sums / min / max / increases, double for the averages and
+decimal values.
 
 Response (`DataDeviceValuesResponseItf`):
 
 ```json
 {
   "deviceId": "6b1af08b87c5ad6b63dcaff4",
-  "fromMs": 1796818010000, "toMs": 1796904410000,
-  "resolution": "raw",          // raw, hour, day
-  "available": true,            // false: resolution not yet available, no value
+  "fromMs": 1796300000000, "toMs": 1796904410000,
+  "resolution": "hour",         // raw, hour, day
+  "available": true,            // always true (compatibility)
   "truncated": false,           // true: limited to the oldest values (HTTP 206)
   "grouped": false,
+  "timezone": "Europe/Paris",   // local hours / days of the aggregated resolutions
+  "provisionalFromMs": 1796731200000, // aggregated: values computed on the fly from this time, null when none
+  "partial": false,             // aggregated: periods missing (aggregation late beyond the on the fly window)
   "fields": [
     { "name": "temperature", "description": "Ambient temperature", "type": "double", "unit": "celsius",
-      "isArray": false, "display": "chart",
-      "points": [ { "t": 1796820000000, "v": 21.5 }, { "t": 1796823600000, "v": 22.1 } ] },
+      "isArray": false, "display": "chart", "aggregation": "avg_min_max", "resolution": "hour",
+      "points": [ { "t": 1796302800000, "v": 21.2, "min": 20.5, "max": 22.0, "n": 4 } ] },
     { "name": "door", "type": "boolean", "unit": "none", "isArray": false, "display": "list",
-      "points": [ { "t": 1796820000000, "v": false } ] }
+      "aggregation": "compact", "resolution": "hour",
+      "points": [ { "t": 1796302900000, "to": 1796304100000, "v": false, "n": 3 } ] },
+    { "name": "label", "type": "string", "unit": "none", "isArray": false, "display": "list",
+      "aggregation": "none", "resolution": "raw", "fromMs": 1796645210000,
+      "points": [ { "t": 1796890000000, "v": "ok" } ] }
   ],
-  "rows": []                    // grouped=true: [ { "t": 1796820000000, "v": { "temperature": 21.5, "door": false } } ]
+  "rows": []                    // grouped=true: [ { "t": 1796302800000, "v": { "temperature": 21.2 } } ]
 }
 ```
 
 Errors: `400` (`dev-device-invalid-id`, `data-query-period-invalid`, `data-query-field-invalid`,
-`data-query-field-unknown`, `data-query-too-many-fields`), `403` (`dev-device-forbidden`), `404`
-(`dev-device-not-found`).
+`data-query-field-unknown`, `data-query-too-many-fields`, `data-query-resolution-invalid`,
+`data-query-resolution-too-fine`), `403` (`dev-device-forbidden`), `404` (`dev-device-not-found`).
 
 Front-end usage: skill [skills/skill_device_data](skills/skill_device_data/SKILL.md).
 
@@ -425,6 +475,8 @@ Front-end usage: skill [skills/skill_device_data](skills/skill_device_data/SKILL
 | `data.store.read.max.values` | 100000 | Maximum number of values read by a custom service in one call |
 | `data.query.raw.max.hours` | 72 | Longest period returned with the non aggregated data |
 | `data.query.default.hours` | 24 | Period returned when no start is given |
+| `data.query.hour.max.days` | 31 | Longest period returned with the hourly aggregates, the daily ones above |
+| `data.query.live.max.hours` | 168 | Periods not yet aggregated computed on the fly up to this age, missing (partial) above |
 | `data.query.max.values` | 20000 | Maximum number of values returned by a query |
 | `data.query.max.fields` | 50 | Maximum number of fields of a query |
 

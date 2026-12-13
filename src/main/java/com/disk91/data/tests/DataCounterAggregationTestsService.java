@@ -19,6 +19,11 @@
  */
 package com.disk91.data.tests;
 
+import java.util.List;
+import com.disk91.data.interfaces.DataAggregationClock;
+import com.disk91.common.tools.Now;
+import com.disk91.devices.mdb.entities.sub.DevFamilyField;
+import com.disk91.data.services.DataAggregatedQueryService;
 import com.disk91.common.tests.CommonTestsService;
 import com.disk91.common.tools.exceptions.ITParseException;
 import com.disk91.data.aggregators.DataCounterAggregator;
@@ -80,6 +85,9 @@ public class DataCounterAggregationTestsService {
 
     @Autowired
     protected MongoTemplate mongoTemplate;
+
+    @Autowired
+    protected DataAggregatedQueryService dataAggregatedQueryService;
 
     /**
      * Remove the test devices, their raw values and their aggregates
@@ -159,7 +167,9 @@ public class DataCounterAggregationTestsService {
                     && "70".equals(clear(kol, kd, DataCounterAggregator.F_LAST)), "daily sum of an encrypted counter (25), encrypted");
             Document sd = day(stj);
             check(sd != null && Double.valueOf(1.5).equals(sd.get(DataCounterAggregator.F_INCREASE)) && asLong(sd, DataCounterAggregator.F_COUNT) == 3, "daily sum of a decimal counter (1.5)");
-            commonTestsService.success("[data] Counter daily aggregation verified");
+            for ( Device dv : List.of(utc, kol) ) onTheFly(dv, DataQueryTestTools.field("pulses", DeviceFamilyFieldType.INTEGER, DeviceFamilyAggregation.COUNTER, false));
+            onTheFly(stj, DataQueryTestTools.field("level", DeviceFamilyFieldType.DOUBLE, DeviceFamilyAggregation.COUNTER, false));
+            commonTestsService.success("[data] Counter daily aggregation verified, same values computed on the fly");
 
             // ------------------------------------------------------------------
             // Replay of an hour: same result, no duplicate; stop requested
@@ -213,6 +223,23 @@ public class DataCounterAggregationTestsService {
     /**
      * Aggregate a period as the framework does: previous results removed, then aggregated
      */
+    /**
+     * The query reads the stored aggregates and computes the same values on the fly from the raw values: both must be
+     * identical, hours and days
+     */
+    protected void onTheFly(Device dev, DevFamilyField field) throws ITParseException {
+        Device d = devicesRepository.findOneDeviceById(dev.getId());
+        List<String> names = List.of(field.getName());
+        for ( DataAggregationPeriod p : DataAggregationPeriod.values() ) {
+            long from = DAY - DataAggregationClock.DAY_MS, to = DAY + 2 * DataAggregationClock.DAY_MS;
+            DataAggregatedQueryService.Result stored = dataAggregatedQueryService.read(d, null, List.of(field), p, from, to, Now.NowUtcMs());
+            DataAggregatedQueryService.Result live = dataAggregatedQueryService.readLive(d, null, List.of(field), p, from, to);
+            String diff = DataQueryTestTools.diff(stored, live, names);
+            if ( diff != null ) commonTestsService.error("[data] counter {} {} stored vs on the fly: {}", d.getTimezone(), p.getValue(), diff);
+            check(DataQueryTestTools.count(stored, names) > 0 && diff == null, "counter " + d.getTimezone() + " " + p.getValue() + ": stored identical to the on the fly computation");
+        }
+    }
+
     protected void aggregate(DataAggregationPeriod p, long from, boolean stop) throws ITParseException {
         dataAggregationMongoTarget.deletePeriod(DataCollection.COUNTER, p, from, from + p.getDurationMs());
         dataCounterAggregator.aggregate(new DataAggregationContext("test", p, DataCollection.COUNTER, from, from + p.getDurationMs(),

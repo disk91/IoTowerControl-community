@@ -41,6 +41,13 @@ import com.disk91.data.services.DataStoreService;
 import com.disk91.data.mdb.entities.DataRawValue;
 import com.disk91.data.services.DataDecodedProcessor;
 import com.disk91.data.services.DataQueryService;
+import com.disk91.data.services.DataFileStore;
+import com.disk91.data.services.DataAggregationMongoTarget;
+import com.disk91.data.interfaces.DataAggregatedValue;
+import com.disk91.data.interfaces.DataAggregationClock;
+import com.disk91.data.interfaces.DataAggregationPeriod;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import com.disk91.devices.interfaces.DeviceFamilyAggregation;
 import com.disk91.devices.interfaces.DeviceFamilyDecoderType;
 import com.disk91.devices.interfaces.DeviceFamilyFieldType;
@@ -106,6 +113,12 @@ public class DataTestsService {
 
     @Autowired
     protected MongoTemplate mongoTemplate;
+
+    @Autowired
+    protected DataFileStore dataFileStore;
+
+    @Autowired
+    protected DataAggregationMongoTarget mongoTarget;
 
     @Autowired
     protected DeviceCache deviceCache;
@@ -216,8 +229,11 @@ public class DataTestsService {
     public void cleanTests() {
         for ( Device d : devicesRepository.findAll() ) {
             if ( !TEST_DEVICE_NAME.equals(d.getName()) ) continue;
-            for ( DataCollection c : DataCollection.values() ) {
-                mongoTemplate.remove(new Query(Criteria.where(DataRawValue.F_META_DEVICE_ID).is(d.getId())), c.getCollectionName());
+            // Raw values and aggregates
+            try {
+                dataStoreService.delete(d.getId());
+            } catch (ITParseException x) {
+                commonTestsService.error("[data] Test device data not removed: {}", x.getMessage());
             }
             deviceCache.deleteDevice(d, DeviceHistoryReason.NO_REASON);
         }
@@ -233,6 +249,83 @@ public class DataTestsService {
         } catch (ITNotFoundException x) {
             commonTestsService.error("[data] Test user not found during cleaning");
         }
+    }
+
+    /**
+     * Aggregated resolutions of the query API: the recent hours computed on the fly (not yet aggregated), the stored
+     * aggregates (MongoDB, file of an archived month, encrypted result), day resolution, grouping, resolution errors
+     */
+    protected void aggregatedQueries(String login, String devId, long now, long t1, long t2, long t4) throws ITParseException, ITRightException, ITNotFoundException {
+        // ---- Recent hours: after the aggregation position, computed on the fly from the raw values
+        // A label older than the raw window: never returned in an aggregated resolution
+        dataStoreService.store(devicesRepository.findOneDeviceById(devId), DataStorePoint.of("label", DeviceFamilyFieldType.STRING, DeviceFamilyAggregation.NONE, "old").at(now - 90 * HOUR));
+        DataDeviceValuesResponseItf r = dataQueryService.getDeviceValues(login, false, devId, "temperature,door,label,pulses,status", now - 100 * HOUR, now, false, null, null);
+        DataFieldResponseItf ft = fieldOf(r, "temperature");
+        check(r.getResolution() == DataResolution.HOUR && r.isAvailable() && "Europe/Paris".equals(r.getTimezone())
+                && r.getProvisionalFromMs() != null && r.getProvisionalFromMs() <= t1, "Period above 72h: hourly resolution, recent hours computed on the fly");
+        check(ft.getAggregation() == DeviceFamilyAggregation.AVG_MIN_MAX && ft.getResolution() == DataResolution.HOUR && ft.getFromMs() == null && ft.getPoints().size() == 3
+                && ft.getPoints().get(0).getT() == t1 - t1 % HOUR && Objects.equals(ft.getPoints().get(0).getV(), 21.5)
+                && Objects.equals(ft.getPoints().get(0).getMin(), 21.5) && Objects.equals(ft.getPoints().get(0).getMax(), 21.5)
+                && Long.valueOf(1).equals(ft.getPoints().get(0).getN()) && Objects.equals(ft.getPoints().get(2).getV(), 24.0), "Hourly average with min / max and count");
+        DataFieldResponseItf fla = fieldOf(r, "label");
+        check(fla.getAggregation() == DeviceFamilyAggregation.NONE && fla.getResolution() == DataResolution.RAW && Long.valueOf(now - 72 * HOUR).equals(fla.getFromMs())
+                && fla.getPoints().size() == 1 && fla.getPoints().getFirst().getT() == t1 && "ok".equals(fla.getPoints().getFirst().getV()),
+                "Field never aggregated: received values of the last 72 hours of the period only");
+        DataDeviceValuesResponseItf rl = dataQueryService.getDeviceValues(login, false, devId, "label", now - 100 * HOUR, now - 4 * HOUR, false, "day", null);
+        check(fieldOf(rl, "label").getPoints().isEmpty() && Long.valueOf(now - 76 * HOUR).equals(fieldOf(rl, "label").getFromMs()),
+                "Field never aggregated: nothing before the raw window of the period");
+        DataFieldResponseItf fdo = fieldOf(r, "door");
+        check(fdo.getPoints().size() == 2 && Boolean.FALSE.equals(fdo.getPoints().get(0).getV()) && Boolean.TRUE.equals(fdo.getPoints().get(1).getV()), "Last value of each hour");
+        check(Long.valueOf(0).equals(fieldOf(r, "pulses").getPoints().get(0).getV()) && fieldOf(r, "status").getPoints().size() == 3
+                && Long.valueOf(2).equals(fieldOf(r, "status").getPoints().get(2).getV()), "Counter increase, integer last values");
+        r = dataQueryService.getDeviceValues(login, false, devId, "temperature,door", now - 100 * HOUR, now, true, null, null);
+        check(r.getRows().size() == 3 && r.getRows().getFirst().getV().size() == 2 && r.getRows().get(2).getV().size() == 1, "Hourly values grouped by period");
+        r = dataQueryService.getDeviceValues(login, false, devId, "temperature", now - 100 * HOUR, now, false, "day", null);
+        long n = 0;
+        for ( var p : fieldOf(r, "temperature").getPoints() ) n += p.getN();
+        check(r.getResolution() == DataResolution.DAY && n == 3, "Coarser resolution requested: daily values");
+        expectFailure("Resolution finer than the period", ITParseException.class, "data-query-resolution-too-fine", () ->
+                dataQueryService.getDeviceValues(login, false, devId, null, now - 100 * HOUR, now, false, "raw", null));
+        expectFailure("Unknown resolution", ITParseException.class, "data-query-resolution-invalid", () ->
+                dataQueryService.getDeviceValues(login, false, devId, null, null, null, false, "minute", null));
+
+        // ---- Stored aggregates 20 days ago: MongoDB (one encrypted), archived month file
+        Device dev = devicesRepository.findOneDeviceById(devId);
+        long a = DataAggregationClock.floor(Device.toAggregationTimeMs(now - 20 * 24 * HOUR, "Europe/Paris"), DataAggregationPeriod.HOUR);
+        mongoTarget.store(DataCollection.CALCULATION, DataAggregationPeriod.HOUR, List.of(DataAggregatedValue.of(devId, "temperature", a)
+                .with("count", 4L).with("sum", 80.0).with("min", 18.0).with("max", 22.0).with("avg", 20.0)));
+        mongoTarget.store(DataCollection.COUNTER, DataAggregationPeriod.HOUR, List.of(DataAggregatedValue.of(devId, "pulses", a)
+                .with("increase", dataStoreService.encryptScalar(dev, 7L)).with("last", dataStoreService.encryptScalar(dev, 127L))
+                .with("count", 3L).with("encrypted", true)));
+        Path previousRoot = dataFileStore.getRoot();
+        Path dir = null;
+        try {
+            dir = Files.createTempDirectory("itc-data-query");
+            dataFileStore.setRoot(dir);
+            dataFileStore.write(devId, DataCollection.FIRST_LAST, DataAggregationPeriod.HOUR, DataFileStore.monthOf(a - HOUR), List.of(
+                    DataAggregatedValue.of(devId, "door", a - HOUR).with("first", false).with("last", true).with("count", 2L)));
+            r = dataQueryService.getDeviceValues(login, false, devId, "temperature,pulses,door", now - 25 * 24 * HOUR, now, false, null, null);
+            long ta = DataAggregationClock.realTimeMs(a, "Europe/Paris");
+            var pt = fieldOf(r, "temperature").getPoints().getFirst();
+            check(r.getResolution() == DataResolution.HOUR && pt.getT() == ta && Objects.equals(pt.getV(), 20.0) && Objects.equals(pt.getMin(), 18.0)
+                    && Objects.equals(pt.getMax(), 22.0) && Long.valueOf(4).equals(pt.getN()), "Stored hourly aggregate (MongoDB)");
+            var pp = fieldOf(r, "pulses").getPoints().getFirst();
+            check(pp.getT() == ta && Long.valueOf(7).equals(pp.getV()), "Encrypted stored aggregate decrypted");
+            var pd = fieldOf(r, "door").getPoints().getFirst();
+            check(pd.getT() == ta - HOUR && Boolean.TRUE.equals(pd.getV()), "Aggregate of an archived month read from its file");
+        } catch (java.io.IOException x) {
+            throw new ITParseException("[data] query test directory can't be created");
+        } finally {
+            dataFileStore.setRoot(previousRoot);
+            if ( dir != null ) {
+                try ( var s = Files.walk(dir) ) {
+                    for ( Path f : s.sorted(java.util.Comparator.reverseOrder()).toList() ) Files.deleteIfExists(f);
+                } catch (java.io.IOException ignored) {
+                    // Temporary directory
+                }
+            }
+        }
+        commonTestsService.success("[data] Aggregated resolutions of the query (on the fly, MongoDB, files, encrypted) verified");
     }
 
     /**
@@ -304,7 +397,7 @@ public class DataTestsService {
 
             // ---- Rights and parameters
             expectFailure("Data without device read role", ITRightException.class, "dev-device-forbidden", () ->
-                    dataQueryService.getDeviceValues(login, false, devId, null, null, null, false, null));
+                    dataQueryService.getDeviceValues(login, false, devId, null, null, null, false, null, null));
             // Device in the user group, the user still needs the device read role
             Device d = devicesRepository.findOneDeviceById(devId);
             d.associateToUserGroup(login);
@@ -315,21 +408,21 @@ public class DataTestsService {
             u.getRoles().remove(UsersRolesCache.StandardRoles.ROLE_DEVICE_READ.getRoleName());
             userCache.saveUser(u);
             expectFailure("Data of a device of the user group without device read role", ITRightException.class, "dev-device-forbidden", () ->
-                    dataQueryService.getDeviceValues(login, false, devId, null, null, null, false, null));
+                    dataQueryService.getDeviceValues(login, false, devId, null, null, null, false, null, null));
             u = userCache.getUser(login);
             u.addRole(UsersRolesCache.StandardRoles.ROLE_DEVICE_READ);
             userCache.saveUser(u);
             expectFailure("Data of an unknown device", ITNotFoundException.class, "dev-device-not-found", () ->
-                    dataQueryService.getDeviceValues(login, true, "000000000000000000000000", null, null, null, false, null));
+                    dataQueryService.getDeviceValues(login, true, "000000000000000000000000", null, null, null, false, null, null));
             expectFailure("Data with an unknown field", ITParseException.class, "data-query-field-unknown", () ->
-                    dataQueryService.getDeviceValues(login, false, devId, "temperature,pressure", null, null, false, null));
+                    dataQueryService.getDeviceValues(login, false, devId, "temperature,pressure", null, null, false, null, null));
             expectFailure("Data with an invalid field name", ITParseException.class, "data-query-field-invalid", () ->
-                    dataQueryService.getDeviceValues(login, false, devId, "{\"$ne\":1}", null, null, false, null));
+                    dataQueryService.getDeviceValues(login, false, devId, "{\"$ne\":1}", null, null, false, null, null));
             expectFailure("Data with an invalid period", ITParseException.class, "data-query-period-invalid", () ->
-                    dataQueryService.getDeviceValues(login, false, devId, null, now, now - HOUR, false, null));
+                    dataQueryService.getDeviceValues(login, false, devId, null, now, now - HOUR, false, null, null));
 
             // ---- Query, all the fields, the device is in the user group (device read)
-            DataDeviceValuesResponseItf r = dataQueryService.getDeviceValues(login, false, devId, null, null, null, false, null);
+            DataDeviceValuesResponseItf r = dataQueryService.getDeviceValues(login, false, devId, null, null, null, false, null, null);
             DataFieldResponseItf ft = fieldOf(r, "temperature");
             check(r.getResolution() == DataResolution.RAW && r.isAvailable() && !r.isTruncated() && r.getFields().size() == 8
                     && r.getFields().getFirst().getName().equals("temperature"), "Raw values of all the family fields");
@@ -347,7 +440,7 @@ public class DataTestsService {
             check(fieldOf(r, "humidity").getPoints().size() == 2 && Objects.equals(fieldOf(r, "humidity").getPoints().get(1).getV(), 48L), "Integer values");
 
             // ---- Grouped by timestamp
-            r = dataQueryService.getDeviceValues(login, false, devId, "door,temperature", null, null, true, null);
+            r = dataQueryService.getDeviceValues(login, false, devId, "door,temperature", null, null, true, null, null);
             List<DataRowResponseItf> rows = r.getRows();
             check(r.isGrouped() && r.getFields().size() == 2 && r.getFields().getFirst().getName().equals("temperature")
                     && r.getFields().getFirst().getPoints().isEmpty() && rows.size() == 3
@@ -355,11 +448,9 @@ public class DataTestsService {
                     && Objects.equals(rows.get(2).getV().get("temperature"), 24.0), "Values grouped by timestamp");
 
             // ---- Period selection
-            r = dataQueryService.getDeviceValues(login, false, devId, "temperature", t2 - 1000, t2 + 1000, false, null);
+            r = dataQueryService.getDeviceValues(login, false, devId, "temperature", t2 - 1000, t2 + 1000, false, null, null);
             check(fieldOf(r, "temperature").getPoints().size() == 1, "Period limits");
-            r = dataQueryService.getDeviceValues(login, false, devId, "temperature", now - 100 * HOUR, now, false, null);
-            check(r.getResolution() == DataResolution.HOUR && !r.isAvailable() && r.getFields().size() == 1
-                    && r.getFields().getFirst().getPoints().isEmpty(), "Period above 72h: aggregated resolution, empty for now");
+            aggregatedQueries(login, devId, now, t1, t2, t4);
 
             // ---- Data store, used by custom services (computed data, other sources)
             Device sd = devicesRepository.findOneDeviceById(devId);
@@ -381,7 +472,7 @@ public class DataTestsService {
             fv.put("code", "E5F6");
             fv.put("label", null);
             check(dataStoreService.storeFamilyValues(sd, fam, t5, fv) == 2, "Store: values described by the device family");
-            r = dataQueryService.getDeviceValues(login, false, devId, "temperature,code", null, null, false, null);
+            r = dataQueryService.getDeviceValues(login, false, devId, "temperature,code", null, null, false, null, null);
             check(fieldOf(r, "temperature").getPoints().size() == 4 && Objects.equals(fieldOf(r, "temperature").getPoints().get(3).getV(), 25.5)
                     && "E5F6".equals(fieldOf(r, "code").getPoints().get(2).getV()), "Store: stored values readable by the query API");
             final DeviceFamily sfam = fam;

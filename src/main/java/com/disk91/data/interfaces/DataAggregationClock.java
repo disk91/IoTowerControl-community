@@ -38,6 +38,25 @@ public final class DataAggregationClock {
     private DataAggregationClock() {}
 
     /**
+     * Real UTC time of an aggregation time of a device (inverse of Device.toAggregationTimeMs): the local date and
+     * time written as UTC is placed in the device timezone. A local time skipped by the daylight saving time is moved
+     * forward, a local time repeated takes the first of its two instants.
+     * @param aggregationMs - aggregation time (local time written as UTC)
+     * @param timezone - IANA timezone of the device, UTC when null or invalid
+     * @return the real UTC time in ms
+     */
+    public static long realTimeMs(long aggregationMs, String timezone) {
+        java.time.ZoneId zone;
+        try {
+            zone = ( timezone != null && !timezone.isEmpty() ) ? java.time.ZoneId.of(timezone) : java.time.ZoneOffset.UTC;
+        } catch (java.time.DateTimeException x) {
+            zone = java.time.ZoneOffset.UTC;
+        }
+        java.time.LocalDateTime local = java.time.LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(aggregationMs), java.time.ZoneOffset.UTC);
+        return local.atZone(zone).toInstant().toEpochMilli();
+    }
+
+    /**
      * Start of the period containing a time
      * @param ms - time (aggregation time)
      * @param period - period

@@ -498,6 +498,18 @@ public class DataStoreService {
     }
 
     /**
+     * Decrypt a stored encrypted value (scalar or list of encrypted values) into its typed clear value
+     * @param d - device, with its key
+     * @param stored - encrypted value as stored
+     * @param type - field type of the clear value
+     * @return the clear value, null when it can't be decrypted (logged)
+     */
+    public Object decryptStored(Device d, Object stored, DeviceFamilyFieldType type) {
+        if ( d == null || stored == null ) return null;
+        return decryptValue(d, stored, type, devicesConfig.getDevicesDataEncryptionKey());
+    }
+
+    /**
      * Encrypt an aggregated scalar value with the device key, an aggregate of encrypted values is never stored in clear
      * @param d - device, with its key
      * @param value - clear value

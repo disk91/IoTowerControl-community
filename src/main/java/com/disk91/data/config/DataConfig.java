@@ -77,6 +77,18 @@ public class DataConfig {
         return dataQueryDefaultHours;
     }
 
+    @Value("${data.query.hour.max.days:31}")
+    protected int dataQueryHourMaxDays;
+    public int getDataQueryHourMaxDays() {
+        return dataQueryHourMaxDays;
+    }
+
+    @Value("${data.query.live.max.hours:168}")
+    protected int dataQueryLiveMaxHours;
+    public int getDataQueryLiveMaxHours() {
+        return dataQueryLiveMaxHours;
+    }
+
     @Value("${data.query.max.values:20000}")
     protected int dataQueryMaxValues;
     public int getDataQueryMaxValues() {
