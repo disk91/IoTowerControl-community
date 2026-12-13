@@ -55,6 +55,8 @@ import com.disk91.users.mdb.entities.User;
 import com.disk91.users.services.UserCache;
 import com.disk91.users.services.UsersRolesCache;
 import com.disk91.users.tests.UsersTestsService;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -148,6 +150,9 @@ public class DevicesTestsService {
 
     @Autowired
     protected CommonConfig commonConfig;
+
+    @Autowired
+    protected MeterRegistry meterRegistry;
 
     // User state to be restored at the end of the tests
     private ArrayList<String> savedRoles = null;
@@ -964,6 +969,48 @@ public class DevicesTestsService {
         commonTestsService.success("[devices] Device family tests passed");
 
         runDeviceTests(login, req, ownedGroup, foreignGroup, subGroup);
+        runCreatedMetricTests(login, ownedGroup);
+    }
+
+    /**
+     * Created devices metric: a creation from a frame increments the counter of its protocol, a device already
+     * created (in parallel) is returned without being counted again
+     * @param login - test user
+     * @param ownedGroup - group of the test device
+     * @throws ITParseException - on test failure
+     */
+    protected void runCreatedMetricTests(String login, Group ownedGroup) throws ITParseException {
+        commonTestsService.info("[devices] Created devices metric");
+        final String protocol = "itc-test-protocol";
+        final String devEui = "itc0test0metric01";
+        long before = (long) devicesNwkCache.getDevicesCreatedCounter(protocol).count();
+        long totalBefore = devicesNwkCache.getDevicesCreated();
+
+        Device d = Device.newDevice(login);
+        d.setName(TEST_DEVICE_PREFIX + "metric");
+        d.setDevState(DeviceState.OPEN);
+        d.addOneCommunicationId("LoRa", "deveui", devEui);
+        d.getAssociatedGroups().add(DevGroupAssociated.newGroupAssociated(ownedGroup.getShortId()));
+        Device created = devicesNwkCache.createDevice(d, "LoRa", "deveui", devEui, protocol);
+        if ( created == null || created.getId() == null ) throw new ITParseException("[devices] metric test device not created");
+
+        // Same communication id: the existing device is returned, not counted
+        Device again = Device.newDevice(login);
+        again.setName(TEST_DEVICE_PREFIX + "metric-again");
+        Device second = devicesNwkCache.createDevice(again, "LoRa", "deveui", devEui, protocol);
+        if ( second == null || !created.getId().equals(second.getId()) ) {
+            throw new ITParseException("[devices] parallel creation did not return the existing device");
+        }
+
+        long after = (long) devicesNwkCache.getDevicesCreatedCounter(protocol).count();
+        if ( after != before + 1 || devicesNwkCache.getDevicesCreated() != totalBefore + 1 ) {
+            throw new ITParseException("[devices] created devices metric is " + after + ", expected " + (before + 1));
+        }
+        // Exposed to Prometheus with the protocol tag
+        Counter c = meterRegistry.find("devices_service_created").tag("protocol", protocol).counter();
+        if ( c == null || (long) c.count() != after ) throw new ITParseException("[devices] created devices metric not registered");
+        commonTestsService.success("[devices] Created devices metric incremented once per created device");
+        cleanDevices();
     }
 
     // ================================================================================================================

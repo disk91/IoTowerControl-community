@@ -225,7 +225,7 @@ public class LoraWanChirpstackV4Driver extends AbstractProtocol {
                             // No group found but default group set... let's assume no data to enrich
                         }
                         dev.getAssociatedGroups().add(DevGroupAssociated.newGroupAssociated(group));
-                        d = devicesNwkCache.createDevice(dev,"LoRa", "deveui", devEui);
+                        d = devicesNwkCache.createDevice(dev,"LoRa", "deveui", devEui, protocol.getId());
                         if ( d != null  ) {
                             // record for billing
                             ArrayList<CustomField> params = new ArrayList<>();
