@@ -110,4 +110,97 @@ public class DataConfig {
         return dataQueryMaxFields;
     }
 
+    // ----------------------------------------------
+    // Aggregation framework
+
+    @Value("${data.aggr.enabled:true}")
+    protected boolean dataAggrEnabled;
+    public boolean isDataAggrEnabled() {
+        return dataAggrEnabled;
+    }
+
+    @Value("${data.aggr.target:mongo}")
+    protected String dataAggrTarget;
+    public String getDataAggrTarget() {
+        return dataAggrTarget;
+    }
+
+    @Value("${data.aggr.check.ms:60000}")
+    protected long dataAggrCheckMs;
+    public long getDataAggrCheckMs() {
+        return dataAggrCheckMs;
+    }
+
+    @Value("${data.aggr.parallel.max:2}")
+    protected int dataAggrParallelMax;
+    public int getDataAggrParallelMax() {
+        return dataAggrParallelMax;
+    }
+
+    @Value("${data.aggr.parallel.per.collection:2}")
+    protected int dataAggrParallelPerCollection;
+    public int getDataAggrParallelPerCollection() {
+        return dataAggrParallelPerCollection;
+    }
+
+    @Value("${data.aggr.timezone.max.behind.hours:12}")
+    protected int dataAggrTimezoneMaxBehindHours;
+    public int getDataAggrTimezoneMaxBehindHours() {
+        return dataAggrTimezoneMaxBehindHours;
+    }
+
+    @Value("${data.aggr.ready.margin.minutes:15}")
+    protected int dataAggrReadyMarginMinutes;
+    public int getDataAggrReadyMarginMinutes() {
+        return dataAggrReadyMarginMinutes;
+    }
+
+    @Value("${data.aggr.initial.days.back:0}")
+    protected int dataAggrInitialDaysBack;
+    public int getDataAggrInitialDaysBack() {
+        return dataAggrInitialDaysBack;
+    }
+
+    @Value("${data.aggr.late.tolerance.minutes:60}")
+    protected int dataAggrLateToleranceMinutes;
+    public int getDataAggrLateToleranceMinutes() {
+        return dataAggrLateToleranceMinutes;
+    }
+
+    @Value("${data.aggr.retry.minutes:15}")
+    protected int dataAggrRetryMinutes;
+    public int getDataAggrRetryMinutes() {
+        return dataAggrRetryMinutes;
+    }
+
+    @Value("${data.aggr.lock.lease.s:300}")
+    protected int dataAggrLockLeaseS;
+    public int getDataAggrLockLeaseS() {
+        return dataAggrLockLeaseS;
+    }
+
+    @Value("${data.aggr.history.days:30}")
+    protected int dataAggrHistoryDays;
+    public int getDataAggrHistoryDays() {
+        return dataAggrHistoryDays;
+    }
+
+    @Value("${data.aggr.audit.success:true}")
+    protected boolean dataAggrAuditSuccess;
+    public boolean isDataAggrAuditSuccess() {
+        return dataAggrAuditSuccess;
+    }
+
+    @Value("${data.aggr.hour.bucket.span.hours:168}")
+    protected int dataAggrHourBucketSpanHours;
+    public int getDataAggrHourBucketSpanHours() {
+        return dataAggrHourBucketSpanHours;
+    }
+
+    @Value("${data.aggr.day.bucket.span.hours:8760}")
+    protected int dataAggrDayBucketSpanHours;
+    public int getDataAggrDayBucketSpanHours() {
+        return dataAggrDayBucketSpanHours;
+    }
+
 }

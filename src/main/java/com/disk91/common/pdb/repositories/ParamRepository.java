@@ -20,8 +20,11 @@
 package com.disk91.common.pdb.repositories;
 
 import com.disk91.common.pdb.entities.Param;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.CrudRepository;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 
@@ -29,5 +32,22 @@ import java.util.List;
 public interface ParamRepository extends CrudRepository<Param, String> {
 
     Param findByParamKey(String paramKey);
+
+    /**
+     * Update the long value of a parameter only when it still has the expected value (compare and set): a change made
+     * in parallel (other instance, manual update) is never overwritten
+     * @param paramKey - parameter key
+     * @param expected - expected current value
+     * @param value - new value
+     * @param label - new string value (readable form of the value)
+     * @return 1 when updated, 0 when the current value is not the expected one
+     */
+    @Modifying
+    @Transactional
+    @Query("UPDATE Param p SET p.longValue = :value, p.stringValue = :label WHERE p.paramKey = :paramKey AND p.longValue = :expected")
+    int updateLongValueIf(@org.springframework.data.repository.query.Param("paramKey") String paramKey,
+                          @org.springframework.data.repository.query.Param("expected") long expected,
+                          @org.springframework.data.repository.query.Param("value") long value,
+                          @org.springframework.data.repository.query.Param("label") String label);
 
 }

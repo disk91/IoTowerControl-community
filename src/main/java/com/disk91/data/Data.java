@@ -221,7 +221,7 @@ public class Data {
      * Key { meta.deviceId, meta.name, time } of the index and of the shard
      * @return the key
      */
-    protected static Document devNameTimeKey() {
+    public static Document devNameTimeKey() {
         return new Document(DataRawValue.F_META_DEVICE_ID, 1).append(DataRawValue.F_META_NAME, 1).append(DataRawValue.F_TIME, 1);
     }
 
