@@ -114,8 +114,14 @@ public class DataCounterAccumulator {
         return v.doubleValue();
     }
 
+    /**
+     * True when the value is written as an integer: a Long / Integer value, a decimal written without decimal part
+     * ("12"). A Double is never integral (30.0 has a scale of 1): a decimal field keeps decimal results.
+     * @param v - value
+     * @return true when integral
+     */
     public static boolean isIntegral(BigDecimal v) {
-        return v.signum() == 0 || v.scale() <= 0 || v.stripTrailingZeros().scale() <= 0;
+        return v.scale() <= 0;
     }
 
     // ==========================

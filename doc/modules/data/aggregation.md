@@ -122,7 +122,7 @@ frames received for some hours, data corrected, aggregation method fixed), reque
   progression aggregates it.
 - **Hourly** recalculation also queues the days already aggregated containing the hours: a day is recalculated once
   none of its hours is waiting or running.
-- An aggregator **not parallelizable** uses the result of the previous period (counter: last value): the period
+- An aggregator **not parallelizable** uses the result of the previous period (counter, first / last increase: last value): the period
   following the range is recalculated too, when it is aggregated, so that its start value is the recalculated one.
 - Audited (`aggregation_recalc`) with the requester, range and number of periods.
 
@@ -258,9 +258,77 @@ An encrypted field (`encrypted` in the family) is decrypted with the device key 
 results are encrypted again: an aggregate never reveals a value stored encrypted. A device removed (or without key)
 has its encrypted counters skipped with a warning.
 
+### Common processing of the value aggregators
+
+`DataCalcAggregator` and `DataFirstLastAggregator` (`com.disk91.data.aggregators`, base `DataAbstractAggregator`)
+work the same way, one collection at a time:
+
+- **Hourly**: the raw values of the local hour (`aggregationTime` in the period, `time` in the raw window) are read
+  once, in no particular order (no sort), into **one accumulator per device field kept in memory** (about 200 bytes
+  each: 100 000 device fields ≈ 20 MB). The results are written **at the end**, once the period is fully read, by
+  batches of 5000 values. The stop request is checked every 1000 values read and for each result written.
+- **Daily**: from the hourly aggregates of the local day (exact results, see each aggregator).
+- A raw value does not carry the aggregation of its field (`sum`, `avg`...): the **same results are computed for all
+  the fields** of the collection, the read selects the one of the field aggregation. The history stays usable when the
+  aggregation of a field changes within the collection.
+- **Types**: integer values give integer results (long), decimal values give decimal results (double), even without
+  decimal part (a `30.0` stays a double); the average is always a double.
+- **Encryption**: as for the counters, the encrypted values are decrypted with the device key (cached for the job)
+  and the numeric results encrypted again (`encrypted: true`); a device removed or without key has its encrypted
+  fields skipped (calc) or without increase (first / last) with a warning.
+
+### Statistics aggregation (collection `data_raw_calc`)
+
+Family fields with the aggregation `sum`, `avg_min_max`, `min` or `max`. `DataCalcAggregator`, **parallelizable** (a
+period does not depend on the previous one). Values that are not numbers are ignored (warning with their number).
+
+Daily: merge of the hourly statistics: sum of the sums, min of the min, max of the max, sum of the counts, average =
+sum / count (the exact average of the day, not the average of the hourly averages).
+
+**Aggregated document** (`data_hour_calc`, `data_day_calc`):
+
+| Field | Content |
+|---|---|
+| `time`, `meta` | Start of the period (aggregation time), `{ deviceId, name }` |
+| `count` | Number of values (clear, even for an encrypted field) |
+| `sum` | Sum of the values (field aggregation `sum`) |
+| `min` | Lowest value (`min`, `avg_min_max`) |
+| `max` | Highest value (`max`, `avg_min_max`) |
+| `avg` | Average, double, 16 significant digits (`avg_min_max`) |
+| `encrypted` | `true` when the field is encrypted: `sum`, `min`, `max`, `avg` are encrypted with the device key |
+
+### First / last values aggregation (collection `data_raw_first_last`)
+
+Family fields with the aggregation `first`, `last` or `increase`. `DataFirstLastAggregator`, **not parallelizable**
+(the increase of an hour needs the last value of the previous one).
+
+- `first` / `last`: by **real time** of the values, whatever their storage order (equal times: the first value read
+  stays first, the last read becomes last). Any type, arrays included; kept **as stored** (an encrypted value stays
+  encrypted, never decrypted for first / last).
+- `increase`, only for the numeric values (a clear text such as `"0042"` is never a number): last value of the period
+  minus the **last value before the period**: `last` of the previous hourly aggregate, otherwise the last raw value
+  within `data.aggr.counter.lookback.hours` before the hour, otherwise the first value of the hour (first data of the
+  field, what happened before is unknown). A consumption between a value at 9:50 and a value at 10:10 belongs to the
+  10:00 hour, and the increases of the hours add up to the increase of the day. Signed: a lower value gives a negative
+  increase (a meter that can restart must use `counter`).
+- Daily: `first` of the earliest hour, `last` of the latest hour, sum of the counts and of the hourly increases.
+
+**Aggregated document** (`data_hour_first_last`, `data_day_first_last`):
+
+| Field | Content |
+|---|---|
+| `time`, `meta` | Start of the period (aggregation time), `{ deviceId, name }` |
+| `first`, `firstTime` | First value of the period, as stored, and its real time |
+| `last`, `lastTime` | Last value of the period, as stored, and its real time |
+| `count` | Number of values |
+| `increase` | Numeric fields only: increase over the period (encrypted for an encrypted field, absent without device key) |
+| `encrypted` | `true` when the field is encrypted: `first` and `last` are the stored encrypted values, `increase` is encrypted |
+
 ### Writing an aggregator
 
 ```java
+// Extend DataAbstractAggregator for the common tools (streamHour, findLastBefore, keyedDevice, decimal, protect,
+// store by batch), see DataCalcAggregator for a complete example
 @Service
 public class CalcAggregator implements DataAggregator {
 
@@ -297,7 +365,7 @@ is called; an `ITParseException` (short slug) marks the job failed.
 | `data.aggr.timezone.max.behind.hours` | 12 | Largest timezone shift behind UTC of the devices |
 | `data.aggr.ready.margin.minutes` | 15 | Margin after the end of a period (late frames, asynchronous storage) |
 | `data.aggr.ready.min.age.hours` | 48 | Minimum age of a period after its end before its aggregation |
-| `data.aggr.counter.lookback.hours` | 168 | Counter: search window of the last value before the hour when the previous hour has none |
+| `data.aggr.counter.lookback.hours` | 168 | Counter and `increase`: search window of the last value before the hour when the previous hour has none |
 | `data.aggr.recalc.max.days` | 31 | Longest range of a recalculation request |
 | `data.aggr.initial.days.back` | 0 | First start: days aggregated before the last period ready |
 | `data.aggr.late.tolerance.minutes` | 60 | Delay behind the expected position before `late` |
@@ -310,7 +378,7 @@ is called; an `ITParseException` (short slug) marks the job failed.
 
 ### Not yet implemented
 
-- The aggregators of the other collections (calculation, count, count distinct, first / last, none).
+- The aggregators of the collections count, count distinct and compact (`data_raw_none` is never aggregated).
 - The on the fly aggregation of the recent non aggregated data and the query API on the aggregated data
   (`DataResolution.HOUR` / `DAY` stay unavailable).
 - The file target.

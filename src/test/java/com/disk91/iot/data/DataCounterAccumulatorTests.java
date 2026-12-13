@@ -93,7 +93,11 @@ public class DataCounterAccumulatorTests {
         a = run(d("1.5"), "2.25", "3");
         assertFalse(a.isIntegral());
         assertEquals(1.5, DataCounterAccumulator.toStored(a.getIncrease(), a.isIntegral()));
-        assertTrue(DataCounterAccumulator.isIntegral(d("3.000")));
+        // A decimal value stays decimal, even without decimal part
+        assertFalse(DataCounterAccumulator.isIntegral(d("3.000")));
+        assertFalse(DataCounterAccumulator.isIntegral(DataCounterAccumulator.toDecimal(30.0)));
+        assertTrue(DataCounterAccumulator.isIntegral(DataCounterAccumulator.toDecimal(30L)));
+        assertTrue(DataCounterAccumulator.isIntegral(d("3")));
         // Conversion of the stored values
         assertEquals(0, d("12").compareTo(DataCounterAccumulator.toDecimal(12)));
         assertEquals(0, d("12").compareTo(DataCounterAccumulator.toDecimal(12L)));

@@ -4,7 +4,7 @@ description: A skill to supervise the data aggregations as ROLE_GOD_ADMIN - a co
 license: GPL-3.0
 metadata:
   author: "disk91"
-  version: "1.1.0"
+  version: "1.2.0"
 ---
 
 # Data aggregation supervision (god admin)
@@ -77,6 +77,9 @@ Every API returns an error with the `ActionResult` structure `{ "status": "...",
   `aggr-ui-local-time` ("device local time"), never converted to the browser timezone. `startedMs`, `endedMs`,
   `lastSuccessMs`, `lastFailureMs`, `nowMs` are real times: display them in the user timezone.
 - A job type with `aggregator: false` has no aggregation method yet: show it greyed (`idle`), it is not an error.
+  Today `data_raw_calc` (parallelizable), `data_raw_first_last` and `data_raw_counter` (sequential) are aggregated;
+  `data_raw_count`, `data_raw_count_distinct`, `data_raw_compact` are coming and `data_raw_none` is never aggregated
+  (explicit choice of the family). Never hard-code this list: use `aggregator` and `parallelizable` of the status.
 - `lagPeriods` is the number of periods still to aggregate: show "x hours behind" / "x days behind", not a raw ms.
 - The **replay** removes and recomputes data: always ask for a confirmation showing the job type, the first period
   and the number of periods to aggregate again (`(positionMs - fromPeriod) / period + 1`). Hourly replay also replays
@@ -168,11 +171,11 @@ List of `runningJobs` (all the instances): job type, period, replay flag, start 
   at `positionMs + period`. The end must be after the start; the range is at most 31 days (backend configuration).
 - Show before sending the number of periods (`recalcCount()`) and, for an hourly recalculation, `aggr-ui-recalc-days-too`
   (the days containing them are recalculated after them). For a job type not parallelizable (`parallelizable: false`,
-  ex: counters) add `aggr-ui-recalc-next-too` (the period after the range is recalculated too).
+  ex: counters, first / last values) add `aggr-ui-recalc-next-too` (the period after the range is recalculated too).
 - Confirmation `aggr-ui-recalc-confirm`, then `POST /recalculate`.
 - On `202`: toast `aggr-ui-recalc-done` with `periods` and `days` queued (and `alreadyPending` when > 0:
   `aggr-ui-recalc-already`), the range really queued is `fromMs` → `toMs` of the response (rounded, limited to the
-  aggregated periods, extended for the counters): display it. Refresh the status.
+  aggregated periods, extended for the sequential job types): display it. Refresh the status.
 - Errors, displayed in the dialog: `404 data-aggr-raw-expired` (source values deleted by the retention),
   `404 data-aggr-raw-not-found` (no source value in the range), `400 data-aggr-recalc-not-aggregated` (range not yet
   aggregated, nothing to do), `400 data-aggr-recalc-too-large`, `400 data-aggr-recalc-range-invalid`,
@@ -267,7 +270,7 @@ the period) and `toMs` (excluded, rounded up), aggregation time.
 
 The periods already aggregated of the range are queued (`pending` jobs) and aggregated again asynchronously by the
 backend, after removing their previous results; the position is not changed. Hourly: the days already aggregated
-containing the hours are queued too and recalculated after them. Job type not parallelizable (counter): the period
+containing the hours are queued too and recalculated after them. Job type not parallelizable (counter, first / last): the period
 following the range is recalculated too. **Accepted only when the source values of the range are available.**
 
 Responses: `202` accepted (`DataAggregationRecalculateResponseItf`), `400` (`data-aggr-period-invalid`,
